@@ -5,7 +5,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-private const val KM_PER_HOUR_TO_MPH = 0.621371
+internal const val KM_PER_HOUR_TO_MPH = 0.621371
 
 /**
  * Turns one snapshot of what the car is reporting into everything the gauges show.
