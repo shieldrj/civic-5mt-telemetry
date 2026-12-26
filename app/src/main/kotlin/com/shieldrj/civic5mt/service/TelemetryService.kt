@@ -38,6 +38,7 @@ import com.shieldrj.civic5mt.ui.MainActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.shieldrj.civic5mt.data.BackupManager
 import com.shieldrj.civic5mt.widget.TankWidget
 
@@ -75,6 +77,9 @@ class TelemetryService : Service() {
     private var pollJob: Job? = null
     private var connectJob: Job? = null
     private var tickJob: Job? = null
+
+    /** Waits for the poll loop to end, then chases the link if it dropped. See [startLoops]. */
+    private var watchJob: Job? = null
 
     /**
      * The two collectors that copy a client's own flows out to [TelemetryState].
@@ -662,7 +667,9 @@ class TelemetryService : Service() {
                 connect(address)
             }
 
-            ACTION_SIMULATE -> {
+            // Refused here as well as in Settings. A bench drive started over a real one ticks
+            // the same models from two loops and stops the real miles being recorded.
+            ACTION_SIMULATE -> if (TelemetryState.connection.value.isIdle) {
                 startForegroundWithStatus("Simulating")
                 simulate()
             }
@@ -741,9 +748,24 @@ class TelemetryService : Service() {
             ACTION_DISCONNECT -> {
                 // Stopping on purpose is not a link to chase.
                 currentAddress = null
-                scope.launch { teardown("Disconnected") }
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                watchJob?.cancel()
+                TelemetryState.setStatusMessage("Saving the drive…")
+                scope.launch {
+                    connectJob?.let { job ->
+                        job.cancel()
+                        // Bounded, because a Bluetooth connect in progress cannot be interrupted.
+                        withTimeoutOrNull(1_000L) { job.join() }
+                    }
+                    teardown("Disconnected")
+                    // Only now. Stopping the service cancels this scope, and doing that beside
+                    // the teardown rather than after it could cut the save off halfway.
+                    withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (client == null && connectJob?.isActive != true) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
+                }
             }
         }
 
@@ -759,6 +781,7 @@ class TelemetryService : Service() {
         // Cancelling them also marks the poll job cancelled, which is what stops the watcher
         // from treating this as a link that dropped.
         connectJob?.cancel()
+        watchJob?.cancel()
         pollJob?.cancel()
         tickJob?.cancel()
         currentAddress = address
@@ -807,6 +830,9 @@ class TelemetryService : Service() {
                     }
                     return@launch
                 } catch (e: CancellationException) {
+                    // Stop pressed while connecting. The socket may have opened in the meantime,
+                    // and nothing else is holding it to close it.
+                    withContext(NonCancellable) { runCatching { elm.disconnect() } }
                     throw e
                 } catch (e: ObdTransportError) {
                     lastError = e
@@ -878,7 +904,7 @@ class TelemetryService : Service() {
         // The watcher is a sibling of the poll job, not part of it. Doing this inside the
         // poll job meant the recovery path cancelled the very coroutine it was running in,
         // the moment it reached teardown.
-        scope.launch {
+        watchJob = scope.launch {
             poll.join()
             // Completing rather than being cancelled means the transport went away.
             // Cancellation is the driver pressing Stop, and is not something to chase.

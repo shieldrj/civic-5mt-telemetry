@@ -280,3 +280,13 @@ data class ResolvedPids(
 
 /** The heads-up display's look. See [TelemetryState.hudTheme] for why this is a preference. */
 enum class HudTheme { LIGHT, DARK, SYSTEM }
+
+/**
+ * Whether nothing is using the models: no car, no bench, and no attempt at either.
+ *
+ * The bench and a restore both need this. Starting a simulated drive over a real one feeds two
+ * sets of readings into the same trip, and a restore made under a running engine is overwritten
+ * by that engine's next save.
+ */
+val ConnectionStatus.isIdle: Boolean
+    get() = this == ConnectionStatus.DISCONNECTED || this == ConnectionStatus.ERROR

@@ -102,7 +102,7 @@ fun ShiftLightBar(
                 Spacer(Modifier.width(14.dp))
                 Text(
                     text = if (shiftMode == ShiftMode.ECO) "ECO SHIFTS" else "POWER SHIFTS",
-                    color = if (shiftMode == ShiftMode.POWER) CivicColors.Accent else CivicColors.Ink3,
+                    color = if (shiftMode == ShiftMode.POWER) CivicColors.Ink else CivicColors.Ink3,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 1.6.sp,

@@ -88,6 +88,9 @@ interface TripDao {
     @Query("SELECT * FROM trip_samples WHERE trip_id = :tripId ORDER BY at ASC")
     suspend fun getSamples(tripId: Long): List<TripSampleEntity>
 
+    @Query("SELECT COUNT(*) FROM trip_samples WHERE trip_id = :tripId")
+    suspend fun countSamples(tripId: Long): Int
+
     /**
      * Everything, oldest first, for the CSV export.
      *

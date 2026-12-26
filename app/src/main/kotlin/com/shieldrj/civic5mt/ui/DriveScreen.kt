@@ -407,7 +407,7 @@ private fun HealthStatusBanner(
     onClick: () -> Unit,
 ) {
     val (bgColor, textColor) = when (status.level) {
-        HealthLevel.CRITICAL -> Pair(Color(0x33D8453B), CivicColors.Accent)
+        HealthLevel.CRITICAL -> Pair(CivicColors.Accent.copy(alpha = 0.2f), CivicColors.Accent)
         HealthLevel.ADVISORY -> Pair(Color(0x33C8952E), CivicColors.Warn)
         HealthLevel.OK -> Pair(Color(0x1F38B26B), CivicColors.Good)
     }

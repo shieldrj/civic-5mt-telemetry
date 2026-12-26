@@ -94,7 +94,7 @@ fun OilSection(modifier: Modifier = Modifier) {
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
-                OilAction("Reset anyway") {
+                OilAction("Reset anyway", CivicColors.Accent) {
                     confirmingReset = false
                     TelemetryService.resetOilLife(context)
                 }
@@ -181,7 +181,7 @@ private fun OilBody(p: OilLifeProfile) {
         Factor(
             label = "Next change due",
             value = "%,d mi".format((p.currentOdometer + p.estimatedMilesRemaining).roundToInt()),
-            note = "on the dashboard odometer",
+            note = "on the odometer",
         )
     }
     Factor(
@@ -325,7 +325,9 @@ private fun Factor(label: String, value: String, note: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Bottom,
     ) {
-        Text(label, color = CivicColors.Ink2, fontSize = 14.sp)
+        // The label gives way, not the figure: it takes what the value and note leave and wraps.
+        Text(label, color = CivicColors.Ink2, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, color = CivicColors.Ink, fontSize = 14.sp)
             Spacer(Modifier.width(10.dp))
@@ -337,7 +339,7 @@ private fun Factor(label: String, value: String, note: String) {
 @Composable
 private fun OilAction(
     label: String,
-    color: Color = CivicColors.Accent,
+    color: Color = CivicColors.Ink,
     onClick: () -> Unit,
 ) {
     Text(

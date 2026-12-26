@@ -298,8 +298,8 @@ fun CivicShell(
             }
         },
         navigationSuiteColors = NavigationSuiteDefaults.colors(
-            navigationBarContainerColor = Color(0xFF15181C),
-            navigationRailContainerColor = Color(0xFF15181C),
+            navigationBarContainerColor = CivicColors.Surface,
+            navigationRailContainerColor = CivicColors.Surface,
         ),
         containerColor = CivicColors.Ground,
         contentColor = CivicColors.Ink,
