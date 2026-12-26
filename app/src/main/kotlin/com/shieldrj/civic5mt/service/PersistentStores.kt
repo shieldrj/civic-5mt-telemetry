@@ -74,7 +74,7 @@ private const val KEY_AUTO_CONNECT = "auto_connect"
 private const val KEY_CAR_BLUETOOTH_ADDRESS = "car_bluetooth_address"
 private const val KEY_CAR_BLUETOOTH_NAME = "car_bluetooth_name"
 private const val KEY_BACKUP_TREE_URI = "backup_tree_uri"
-private const val KEY_BACKUP_DOC_URI = "backup_doc_uri"
+private const val KEY_TRACE_LEDGER = "backup_trace_ledger"
 private const val KEY_LAST_BACKUP_AT = "last_backup_at"
 private const val KEY_GAS_PRICES = "costco_gas_prices_v1"
 private const val KEY_FUEL_CALIBRATION = "civic_2013_fuel_calibration_v1"
@@ -753,13 +753,19 @@ fun saveCarBluetooth(context: Context, address: String?, name: String?) {
 fun loadBackupTreeUri(context: Context): String? =
     telemetryPrefs(context).getString(KEY_BACKUP_TREE_URI, null)
 
-fun loadBackupDocUri(context: Context): String? =
-    telemetryPrefs(context).getString(KEY_BACKUP_DOC_URI, null)
+fun saveBackupTreeUri(context: Context, treeUri: String) {
+    telemetryPrefs(context).edit().putString(KEY_BACKUP_TREE_URI, treeUri).apply()
+}
 
-fun saveBackupUris(context: Context, treeUri: String, docUri: String) {
+/** Rows last written to each month's trace file, so an unchanged month is not written again. */
+fun loadTraceLedger(context: Context): Map<String, Int> = runCatching {
+    val json = JSONObject(telemetryPrefs(context).getString(KEY_TRACE_LEDGER, null) ?: "{}")
+    json.keys().asSequence().associateWith { json.getInt(it) }
+}.getOrDefault(emptyMap())
+
+fun saveTraceLedger(context: Context, ledger: Map<String, Int>) {
     telemetryPrefs(context).edit()
-        .putString(KEY_BACKUP_TREE_URI, treeUri)
-        .putString(KEY_BACKUP_DOC_URI, docUri)
+        .putString(KEY_TRACE_LEDGER, JSONObject(ledger).toString())
         .apply()
 }
 
@@ -965,25 +971,30 @@ fun snapshotRecords(context: Context): JSONObject {
 /**
  * Fills in whatever the backup has that this phone does not.
  *
- * Deliberately conservative: a record that exists locally is never overwritten by a restore,
- * because the local copy is at least as new as any backup of it. That makes restore safe to
- * offer without a confirmation dialog - on a fresh install (the case that matters: a lost or
- * replaced phone) every record is missing and everything comes back; on a live phone nothing
+ * Deliberately conservative: a record that exists locally is never replaced by an older one,
+ * which makes restore safe to offer without a confirmation dialog - on a live phone nothing
  * is missing and nothing changes.
+ *
+ * Lifetime and oil are compared rather than only checked for absence. A fresh install is not
+ * empty: [importRescuedRecordsOnce] has already filled both with figures from August 2026, so
+ * an absence check would keep those and silently refuse the real record on exactly the lost or
+ * replaced phone a restore is for.
  */
 fun restoreRecords(context: Context, backup: JSONObject): List<String> {
     val prefs = telemetryPrefs(context)
     val messages = mutableListOf<String>()
 
-    if (prefs.getString(KEY_LIFETIME, null) == null && !backup.isNull(KEY_LIFETIME)) {
-        runCatching { parseLifetime(JSONObject(backup.getString(KEY_LIFETIME))) }.getOrNull()?.let {
+    if (!backup.isNull(KEY_LIFETIME)) {
+        runCatching { parseLifetime(JSONObject(backup.getString(KEY_LIFETIME))) }.getOrNull()
+            ?.takeIf { lifetimeIsAhead(it, PrefsLifetimeStore(context).load()) }?.let {
             PrefsLifetimeStore(context).save(it)
             messages += "lifetime ${"%.1f".format(it.lifetimeMpg)} mpg over ${"%.1f".format(it.totalMiles)} mi"
         }
     }
 
-    if (prefs.getString(KEY_OIL, null) == null && !backup.isNull(KEY_OIL)) {
-        runCatching { parseOilProfile(JSONObject(backup.getString(KEY_OIL))) }.getOrNull()?.let {
+    if (!backup.isNull(KEY_OIL)) {
+        runCatching { parseOilProfile(JSONObject(backup.getString(KEY_OIL))) }.getOrNull()
+            ?.takeIf { oilIsAhead(it, PrefsOilProfileStore(context).load()) }?.let {
             PrefsOilProfileStore(context).save(it)
             messages += "oil life ${it.oilLifePercent.roundToInt()}%"
         }
@@ -1024,4 +1035,16 @@ fun restoreRecords(context: Context, backup: JSONObject): List<String> {
     }
 
     return messages
+}
+
+/** The lifetime record only ever grows, so the one with more miles is the later one. */
+internal fun lifetimeIsAhead(backup: LifetimeStats, local: LifetimeStats?): Boolean =
+    local == null || backup.totalMiles > local.totalMiles
+
+/** Oil wear grows until a change resets it, so a later change wins and then the longer count. */
+internal fun oilIsAhead(backup: OilLifeProfile, local: OilLifeProfile?): Boolean = when {
+    local == null -> true
+    backup.lastResetTimestamp != local.lastResetTimestamp ->
+        backup.lastResetTimestamp > local.lastResetTimestamp
+    else -> backup.accumulatedRevolutions > local.accumulatedRevolutions
 }

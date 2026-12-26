@@ -239,7 +239,7 @@ fun CodesSection(modifier: Modifier = Modifier) {
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
-                    ActionText("Clear anyway") {
+                    ActionText("Clear anyway", CivicColors.Accent) {
                         confirmingClear = false
                         TelemetryService.clearCodes(context)
                     }
@@ -304,7 +304,7 @@ private fun CodeSection(title: String, codes: List<ScannedDtc>, accent: androidx
 @Composable
 private fun ActionText(
     label: String,
-    color: androidx.compose.ui.graphics.Color = CivicColors.Accent,
+    color: androidx.compose.ui.graphics.Color = CivicColors.Ink,
     onClick: () -> Unit,
 ) {
     Text(

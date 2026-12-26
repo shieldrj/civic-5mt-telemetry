@@ -90,3 +90,14 @@ internal fun publishPersistedRecords(
 
     TelemetryState.setFuelBlend(blend)
 }
+
+/** Opens this phone's files and publishes them: at process start, and again after a restore. */
+fun publishStoredRecords(context: android.content.Context) = publishPersistedRecords(
+    lifetime = PrefsLifetimeStore(context),
+    oil = PrefsOilProfileStore(context),
+    clutch = PrefsClutchProfileStore(context),
+    calibration = PrefsFuelCalibrationStore(context),
+    blend = loadFuelBlend(context),
+    tank = PrefsTankStore(context),
+    dtcReport = PrefsDtcReportStore(context),
+)

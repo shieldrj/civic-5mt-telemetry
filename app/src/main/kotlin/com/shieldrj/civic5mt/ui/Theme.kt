@@ -15,17 +15,23 @@ import androidx.compose.ui.unit.sp
  * The instrument's palette, carried over from the web build's `index.css` rather than
  * reinvented, so the two do not drift while both exist.
  *
- * One accent colour, and it is spent on one thing at a time. Dividers are hairlines rather
+ * One accent colour, and it means one thing: something needs attention, or this cannot be
+ * undone. Buttons, links and selections are drawn in ink, because a red that also means "tap
+ * here" is a red nobody reads as a warning. Every text colour clears 4.5:1 on both
+ * backgrounds, which CivicColorsTest holds it to. Dividers are hairlines rather
  * than filled cards. There is no light theme: this is read at night through a windscreen,
  * and a white background at 2am is a mirror.
  */
 object CivicColors {
     val Ground = Color(0xFF101215)
-    val Accent = Color(0xFFD8453B)
+
+    /** What cards and the navigation bar sit on, one step up from [Ground]. */
+    val Surface = Color(0xFF15181C)
+    val Accent = Color(0xFFE2574D)
     val Ink = Color(0xFFEEF0F2)
-    val Ink2 = Color(0xFF9AA1A9)
-    val Ink3 = Color(0xFF6B727A)
-    val Ink4 = Color(0xFF464C53)
+    val Ink2 = Color(0xFFB4BAC1)
+    val Ink3 = Color(0xFF8F969E)
+    val Ink4 = Color(0xFF7F868E)
     val Hairline = Color(0x12FFFFFF)
     val HairlineStrong = Color(0x21FFFFFF)
 
@@ -83,8 +89,8 @@ private val CivicTypography = Typography(
 )
 
 private val CivicColorScheme = darkColorScheme(
-    primary = CivicColors.Accent,
-    onPrimary = CivicColors.Ink,
+    primary = CivicColors.Ink,
+    onPrimary = CivicColors.Ground,
     background = CivicColors.Ground,
     onBackground = CivicColors.Ink,
     surface = CivicColors.Ground,

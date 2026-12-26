@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import com.shieldrj.civic5mt.data.BackupManager
 import com.shieldrj.civic5mt.service.AutoStartReceiver
+import com.shieldrj.civic5mt.service.isIdle
 import com.shieldrj.civic5mt.service.loadAutoConnect
 import com.shieldrj.civic5mt.service.loadBackupTreeUri
 import com.shieldrj.civic5mt.service.loadCarBluetoothAddress
@@ -36,8 +37,12 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -379,18 +384,30 @@ private fun SettingsPane() {
     val canSeeForeground = remember(permissionEpoch) { ForegroundAppWatcher(context).hasAccess() }
     var mapsOnly by remember { mutableStateOf(loadOverlayMapsOnly(context)) }
 
+    // Read again after each backup, so the tile's "Saved" line moves when it should.
+    val scope = rememberCoroutineScope()
+    var backupLine by remember { mutableStateOf(backupSubtitle(context)) }
+    var backupBusy by remember { mutableStateOf(false) }
+    fun runBackupAction(started: String, action: suspend () -> String) {
+        if (backupBusy) return
+        backupBusy = true
+        backupLine = started
+        scope.launch {
+            val message = runCatching { action() }.getOrDefault("That did not work. Try again.")
+            backupBusy = false
+            backupLine = backupSubtitle(context)
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     // The backup folder is picked once through the system picker; the grant is persisted so
     // every later backup is silent.
     val backupPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val ok = runCatching { BackupManager.onFolderPicked(context, uri) }.getOrDefault(false)
-        Toast.makeText(
-            context,
-            if (ok) "Backup saved" else "Could not write a backup there",
-            Toast.LENGTH_SHORT,
-        ).show()
+        if (uri != null) runBackupAction("Setting up the backup…") {
+            BackupManager.onFolderPicked(context, uri)
+        }
     }
 
     Column(
@@ -496,23 +513,36 @@ private fun SettingsPane() {
                 // matters when the car is parked outside with the ignition off.
                 Feature(
                     "Simulated drive",
-                    "Test bench",
+                    if (connection.isIdle) "Test bench" else "Stop the current drive first",
                     Icons.Outlined.Science,
-                ) { TelemetryService.simulate(context) },
+                ) { if (connection.isIdle) TelemetryService.simulate(context) },
                 Feature(
                     "Backup",
-                    backupSubtitle(context),
+                    backupLine,
                     Icons.Outlined.Backup,
                 ) {
                     if (loadBackupTreeUri(context) == null) {
                         backupPicker.launch(null)
                     } else {
-                        val result = BackupManager.restore(context)
-                        Toast.makeText(
-                            context,
-                            result ?: "Nothing to restore - every record is already here",
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        runBackupAction("Backing up…") {
+                            if (BackupManager.runBackup(context)) "Backup saved"
+                            else "Could not write the backup"
+                        }
+                    }
+                },
+                Feature(
+                    "Restore",
+                    if (connection.isIdle) "Adds back missing records" else "Stop the current drive first",
+                    Icons.Outlined.Restore,
+                ) {
+                    when {
+                        !connection.isIdle -> Unit
+                        // Picking the folder restores whatever backup is already in it.
+                        loadBackupTreeUri(context) == null -> backupPicker.launch(null)
+                        else -> runBackupAction("Restoring…") {
+                            BackupManager.restore(context)
+                                ?: "Nothing to restore - every record is already here"
+                        }
                     }
                 },
             )
@@ -751,7 +781,8 @@ private fun LastDriveCard(trip: TripEntity, onOpen: () -> Unit) {
 
         Text(
             text = "See all drives",
-            color = CivicColors.Accent,
+            color = CivicColors.Ink,
+            textDecoration = TextDecoration.Underline,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.clickable(onClick = onOpen),
@@ -765,7 +796,10 @@ private fun backupSubtitle(context: android.content.Context): String {
     return when {
         loadBackupTreeUri(context) == null -> "Choose a folder"
         lastBackupAt == 0L -> "Set up"
-        else -> "Saved " + DateUtils.getRelativeTimeSpanString(lastBackupAt).toString()
+        else -> "Saved " + DateUtils.getRelativeTimeSpanString(lastBackupAt).toString() +
+            // Said because it is easy to assume otherwise: a backup beside the original is lost
+            // with it when the phone is.
+            if (BackupManager.isOnThisPhone(context)) ", on this phone only" else ""
     }
 }
 
@@ -785,11 +819,11 @@ private fun PrimaryButton(label: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .height(54.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(CivicColors.Accent)
+            .background(CivicColors.Ink)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = CivicColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = CivicColors.Ground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -821,7 +855,7 @@ private fun AdapterRow(name: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(name, color = CivicColors.Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Text("Connect", color = CivicColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text("Connect", color = CivicColors.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -843,7 +877,7 @@ private fun FeatureCard(feature: Feature, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF15181C))
+            .background(CivicColors.Surface)
             .border(1.dp, CivicColors.HairlineStrong, RoundedCornerShape(18.dp))
             .clickable(onClick = feature.onClick)
             .padding(16.dp),
@@ -881,7 +915,7 @@ internal fun PanelCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF15181C))
+            .background(CivicColors.Surface)
             .border(1.dp, CivicColors.HairlineStrong, RoundedCornerShape(18.dp))
             .padding(18.dp),
     ) {
@@ -899,7 +933,7 @@ private fun AutoConnectDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF15181C),
+        containerColor = CivicColors.Surface,
         title = {
             Text(
                 "Auto-Connect Trigger",
@@ -935,10 +969,10 @@ private fun AutoConnectDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isAutoSelected) Color(0x223B82F6) else Color(0xFF1C2025))
+                        .background(if (isAutoSelected) Color(0x1FFFFFFF) else Color(0xFF1C2025))
                         .border(
                             1.dp,
-                            if (isAutoSelected) CivicColors.Accent else CivicColors.HairlineStrong,
+                            if (isAutoSelected) CivicColors.Ink else CivicColors.HairlineStrong,
                             RoundedCornerShape(10.dp),
                         )
                         .clickable { onSelectDevice(null, null) }
@@ -947,7 +981,7 @@ private fun AutoConnectDialog(
                     Column {
                         Text(
                             "Auto-detect Civic (HandsFreeLink)",
-                            color = if (isAutoSelected) CivicColors.Accent else CivicColors.Ink,
+                            color = CivicColors.Ink,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -965,10 +999,10 @@ private fun AutoConnectDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) Color(0x223B82F6) else Color(0xFF1C2025))
+                            .background(if (isSelected) Color(0x1FFFFFFF) else Color(0xFF1C2025))
                             .border(
                                 1.dp,
-                                if (isSelected) CivicColors.Accent else CivicColors.HairlineStrong,
+                                if (isSelected) CivicColors.Ink else CivicColors.HairlineStrong,
                                 RoundedCornerShape(10.dp),
                             )
                             .clickable { onSelectDevice(device.address, device.name) }
@@ -977,7 +1011,7 @@ private fun AutoConnectDialog(
                         Column {
                             Text(
                                 device.name,
-                                color = if (isSelected) CivicColors.Accent else CivicColors.Ink,
+                                color = CivicColors.Ink,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                             )
@@ -996,14 +1030,14 @@ private fun AutoConnectDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x18EF4444))
-                        .border(1.dp, Color(0x44EF4444), RoundedCornerShape(10.dp))
+                        .background(CivicColors.Accent.copy(alpha = 0.1f))
+                        .border(1.dp, CivicColors.Accent.copy(alpha = 0.27f), RoundedCornerShape(10.dp))
                         .clickable { onTurnOff() }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Text(
                         "Turn off auto-connect",
-                        color = Color(0xFFEF4444),
+                        color = CivicColors.Accent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                     )
@@ -1013,7 +1047,7 @@ private fun AutoConnectDialog(
         confirmButton = {
             Text(
                 "Done",
-                color = CivicColors.Accent,
+                color = CivicColors.Ink,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier

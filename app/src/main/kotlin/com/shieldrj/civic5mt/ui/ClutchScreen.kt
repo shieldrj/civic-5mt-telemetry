@@ -90,7 +90,7 @@ fun ClutchSection(modifier: Modifier = Modifier) {
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
-                ClutchAction("Confirm Reset") {
+                ClutchAction("Confirm Reset", CivicColors.Accent) {
                     confirmingReset = false
                     TelemetryService.resetClutch(context)
                 }
@@ -102,8 +102,12 @@ fun ClutchSection(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ClutchBody(p: ClutchProfile, live: ClutchLiveStatus) {
-    val percent = p.clutchHealthPercent
+    // Until a new disc is fitted and reset, only the wear since tracking began is known. The
+    // remaining life, the miles left and a grade like "Pristine" would all assume the clutch
+    // was new on the day the app was installed, so none of them is shown.
+    val percent = if (p.baselineKnown) p.clutchHealthPercent else 100.0 - p.clutchHealthPercent
     val tone = when {
+        !p.baselineKnown -> CivicColors.Ink
         percent < 20 -> CivicColors.Accent
         percent < 50 -> CivicColors.Warn
         else -> CivicColors.Ink
@@ -114,7 +118,7 @@ private fun ClutchBody(p: ClutchProfile, live: ClutchLiveStatus) {
             ClutchRing(percent = percent, tone = tone)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = "${percent.roundToInt()}",
+                    text = if (p.baselineKnown) "${percent.roundToInt()}" else "%.1f".format(percent),
                     color = tone,
                     fontSize = 40.sp,
                     fontWeight = FontWeight.Light,
@@ -133,7 +137,7 @@ private fun ClutchBody(p: ClutchProfile, live: ClutchLiveStatus) {
 
         Column {
             Text(
-                text = if (p.baselineKnown) "ESTIMATED LIFE" else "WEAR WATCHED SO FAR",
+                text = if (p.baselineKnown) "ESTIMATED LIFE" else "WEAR SINCE TRACKING",
                 color = CivicColors.Ink3,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -141,7 +145,24 @@ private fun ClutchBody(p: ClutchProfile, live: ClutchLiveStatus) {
             )
             Spacer(Modifier.height(6.dp))
             val milesLeft = p.estimatedMilesRemaining
-            if (milesLeft == null) {
+            if (!p.baselineKnown) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = "%,d".format(p.totalEngagementsCount),
+                        color = CivicColors.Ink,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Light,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "shifts",
+                        color = CivicColors.Ink3,
+                        fontSize = 12.sp,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+            } else if (milesLeft == null) {
                 // No wear rate yet. An unqualified mileage here would be the app's own
                 // guess wearing the clothes of a measurement.
                 Text(
@@ -170,10 +191,14 @@ private fun ClutchBody(p: ClutchProfile, live: ClutchLiveStatus) {
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "%,d shifts left · %s".format(
-                    p.estimatedShiftsRemaining,
-                    p.conditionGrade.label,
-                ),
+                text = if (p.baselineKnown) {
+                    "%,d shifts left · %s".format(
+                        p.estimatedShiftsRemaining,
+                        p.conditionGrade.label,
+                    )
+                } else {
+                    "Life left unknown"
+                },
                 color = CivicColors.Ink3,
                 fontSize = 12.sp,
             )
@@ -186,7 +211,7 @@ private fun ClutchBody(p: ClutchProfile, live: ClutchLiveStatus) {
             text = "This is wear the app has watched, not the clutch's whole life. It has " +
                 "no way to know what the disc did before it started counting. Press " +
                 "\"Reset\" below when the clutch is actually replaced, and from then on " +
-                "this figure covers all of it.",
+                "this shows the life it has left.",
             color = CivicColors.Ink3,
             fontSize = 12.sp,
         )
@@ -422,7 +447,8 @@ private fun ClutchMetricRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Bottom,
     ) {
-        Text(label, color = CivicColors.Ink2, fontSize = 14.sp)
+        Text(label, color = CivicColors.Ink2, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, color = valueColor, fontSize = 14.sp, fontWeight = FontWeight.Normal)
             Spacer(Modifier.width(10.dp))
@@ -434,7 +460,7 @@ private fun ClutchMetricRow(
 @Composable
 private fun ClutchAction(
     label: String,
-    color: Color = CivicColors.Accent,
+    color: Color = CivicColors.Ink,
     onClick: () -> Unit,
 ) {
     Text(

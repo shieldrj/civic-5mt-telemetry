@@ -1,158 +1,217 @@
 package com.shieldrj.civic5mt.data
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
-import com.shieldrj.civic5mt.service.loadBackupDocUri
+import com.shieldrj.civic5mt.service.loadBackupTreeUri
+import com.shieldrj.civic5mt.service.loadTraceLedger
 import com.shieldrj.civic5mt.service.markBackedUp
+import com.shieldrj.civic5mt.service.publishStoredRecords
 import com.shieldrj.civic5mt.service.restoreRecords
-import com.shieldrj.civic5mt.service.saveBackupUris
+import com.shieldrj.civic5mt.service.saveBackupTreeUri
+import com.shieldrj.civic5mt.service.saveTraceLedger
 import com.shieldrj.civic5mt.service.snapshotRecords
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * Copies the irreplaceable records out of the app's private storage to a folder of the
  * driver's choosing, and back.
  *
  * The mechanism is the Storage Access Framework rather than a database export or a cloud:
- * one JSON file in a folder the driver picked once, written silently after every drive. It
- * lands in Google Drive or a synced folder if that is where they pointed it, it can be read
- * on a computer without this app installed, and restoring it needs no trust in anyone's
- * servers - which matters when the payload is a lifetime of real driving that cannot be
- * measured twice.
+ * plain files in a folder the driver picked once, written silently after every drive. They can
+ * be read on a computer without this app installed, and restoring them needs no trust in
+ * anyone's servers - which matters when the payload is a lifetime of real driving that cannot
+ * be measured twice. See [TripArchive] for how the trip history is laid out.
  */
 object BackupManager {
 
     private const val FILE_NAME = "civic5mt-backup.json"
-    private const val MIME_TYPE = "application/json"
+    private const val KEY_TRIPS = "trips"
+
+    /**
+     * Where the work runs, and deliberately not the caller's scope.
+     *
+     * A receipt typed in at home starts the service, saves, and stops it again at once, which
+     * cancels everything the service launched. A backup cancelled between truncating its file
+     * and filling it is worse than no backup, so it is awaited by the caller but not owned.
+     */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gate = Mutex()
+
+    private suspend fun <T> exclusively(block: suspend () -> T): T =
+        scope.async { gate.withLock { block() } }.await()
 
     /**
      * Called once, with the folder the driver picked in the system picker.
      *
-     * Persists the grant so future backups need no interaction, finds or creates the backup
-     * document inside it, and writes the first backup immediately - so "set up backup" ends
-     * with a backup existing, not with a promise of one.
-     */
-    fun onFolderPicked(context: Context, treeUri: Uri): Boolean {
-        val resolver = context.contentResolver
-        val writeFlags =
-            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-
-        runCatching {
-            resolver.takePersistableUriPermission(treeUri, writeFlags)
-        }.onFailure { return false }
-
-        val docUri = findExistingDocument(context, treeUri)
-            ?: runCatching {
-                DocumentsContract.createDocument(
-                    resolver,
-                    DocumentsContract.buildDocumentUriUsingTree(
-                        treeUri,
-                        DocumentsContract.getTreeDocumentId(treeUri),
-                    ),
-                    MIME_TYPE,
-                    FILE_NAME,
-                )
-            }.getOrNull()
-            ?: return false
-
-        saveBackupUris(context, treeUri.toString(), docUri.toString())
-        return runBackup(context)
-    }
-
-    /**
-     * Writes the current records to the chosen document.
+     * Reads before it writes. On a replacement phone the folder already holds the old phone's
+     * backup, and that file is the only copy: writing this phone's nearly empty records over
+     * it, which is what this used to do, would destroy the thing it was picked for.
      *
-     * Safe to call from anywhere at any time: with no location configured it does nothing,
-     * and if the document has vanished (folder moved, file deleted by hand) it recreates it
-     * once before giving up quietly. A failed backup must never become a crash at the end of
-     * a drive.
-     *
-     * @return whether a backup was actually written.
+     * @return what to tell the driver.
      */
-    fun runBackup(context: Context): Boolean {
-        val docUri = loadBackupDocUri(context)?.let(Uri::parse) ?: return false
+    suspend fun onFolderPicked(context: Context, treeUri: Uri): String = exclusively {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val folder = SafFolder(context, treeUri)
+        val granted = runCatching {
+            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }.isSuccess
+        val names = if (granted) folder.names() else null
+        if (names == null) return@exclusively "Could not use that folder for backups"
 
-        val wrote = writeTo(context, docUri)
-        if (wrote) {
-            markBackedUp(context, System.currentTimeMillis())
-            return true
+        var restored: String? = null
+        if (FILE_NAME in names) {
+            val text = readText(folder)
+            if (text == null || (text.isNotBlank() && parse(text) == null)) {
+                return@exclusively "The backup in that folder could not be read, so it was left alone"
+            }
+            restored = parse(text)?.let { restoreFrom(context, folder, it) }
         }
 
-        // The document may have been deleted out from under its saved URI. Re-find or remake
-        // it inside the still-granted tree, exactly once.
-        val treeUri = com.shieldrj.civic5mt.service.loadBackupTreeUri(context)?.let(Uri::parse)
-            ?: return false
-        val fresh = findExistingDocument(context, treeUri) ?: runCatching {
-            DocumentsContract.createDocument(
-                context.contentResolver,
-                DocumentsContract.buildDocumentUriUsingTree(
-                    treeUri,
-                    DocumentsContract.getTreeDocumentId(treeUri),
-                ),
-                MIME_TYPE,
-                FILE_NAME,
-            )
-        }.getOrNull() ?: return false
-
-        saveBackupUris(context, treeUri.toString(), fresh.toString())
-        val recovered = writeTo(context, fresh)
-        if (recovered) markBackedUp(context, System.currentTimeMillis())
-        return recovered
+        saveBackupTreeUri(context, treeUri.toString())
+        saveTraceLedger(context, emptyMap())
+        val saved = write(context, folder)
+        when {
+            !saved -> "Could not write a backup there"
+            restored != null -> restored
+            else -> "Backup saved"
+        }
     }
 
     /**
-     * Reads the backup document and fills in whatever this phone is missing.
+     * Writes the current records to the chosen folder.
+     *
+     * Safe to call from anywhere at any time: with no location configured it does nothing. A
+     * failed backup must never become a crash at the end of a drive.
+     *
+     * @return whether everything was actually written.
+     */
+    suspend fun runBackup(context: Context): Boolean = exclusively {
+        val tree = loadBackupTreeUri(context)?.let(Uri::parse) ?: return@exclusively false
+        write(context, SafFolder(context, tree))
+    }
+
+    /**
+     * Reads the backup and fills in whatever this phone is missing.
      *
      * @return a human-readable summary of what was restored, or null when there was nothing
      *   to do - no location configured, unreadable file, or a phone already holding every
      *   record the backup has.
      */
-    fun restore(context: Context): String? {
-        val docUri = loadBackupDocUri(context)?.let(Uri::parse) ?: return null
-        val text = runCatching {
-            context.contentResolver.openInputStream(docUri)?.use { stream ->
-                stream.bufferedReader().readText()
-            }
-        }.getOrNull() ?: return null
+    suspend fun restore(context: Context): String? = exclusively {
+        val tree = loadBackupTreeUri(context)?.let(Uri::parse) ?: return@exclusively null
+        val folder = SafFolder(context, tree)
+        readText(folder)?.let(::parse)?.let { restoreFrom(context, folder, it) }
+    }
 
-        val json = runCatching { org.json.JSONObject(text) }.getOrNull() ?: return null
-        val restored = restoreRecords(context, json)
+    /** Whether the chosen folder is storage on this phone, and so would be lost along with it. */
+    fun isOnThisPhone(context: Context): Boolean =
+        loadBackupTreeUri(context)?.let(Uri::parse)?.authority ==
+            "com.android.externalstorage.documents"
+
+    private suspend fun restoreFrom(
+        context: Context,
+        folder: BackupFolder,
+        json: JSONObject,
+    ): String? {
+        val restored = restoreRecords(context, json).toMutableList()
+        val trips = TripArchive(TripDatabase.get(context).tripDao(), folder)
+            .restore(TripArchive.parseTrips(json.optJSONArray(KEY_TRIPS)))
+        if (trips.trips > 0) restored += "${trips.trips} drives"
         if (restored.isEmpty()) return null
+        publishStoredRecords(context)
         return "Restored " + restored.joinToString(", ")
     }
 
-    private fun writeTo(context: Context, docUri: Uri): Boolean = runCatching {
-        context.contentResolver.openOutputStream(docUri, "wt")?.use { stream ->
-            stream.write(snapshotRecords(context).toString().toByteArray(Charsets.UTF_8))
-            true
-        } ?: false
+    private suspend fun write(context: Context, folder: BackupFolder): Boolean = runCatching {
+        if (folder.names() == null) return@runCatching false
+        val dao = TripDatabase.get(context).tripDao()
+
+        // Built in full before the file is opened, because opening it empties it.
+        val document = snapshotRecords(context)
+            .put(KEY_TRIPS, TripArchive.tripsToJson(dao.getAllTrips()))
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val recordsSaved = folder.write(FILE_NAME) { it.write(document) }
+
+        val traces = TripArchive(dao, folder).writeTraces(loadTraceLedger(context))
+        saveTraceLedger(context, traces.ledger)
+
+        val complete = recordsSaved && traces.complete
+        if (complete) markBackedUp(context, System.currentTimeMillis())
+        complete
     }.getOrDefault(false)
 
-    private fun findExistingDocument(context: Context, treeUri: Uri): Uri? = runCatching {
-        val resolver = context.contentResolver
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri),
-        )
-        resolver.query(
-            childrenUri,
-            arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            ),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            while (cursor.moveToNext()) {
-                val name = cursor.getString(1)
-                if (name == FILE_NAME) {
-                    val id = cursor.getString(0)
-                    return@runCatching DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                }
-            }
-            null
-        }
+    private fun readText(folder: BackupFolder): String? = runCatching {
+        folder.read(FILE_NAME)?.use { it.bufferedReader().readText() }
     }.getOrNull()
+
+    private fun parse(text: String): JSONObject? = runCatching { JSONObject(text) }.getOrNull()
+}
+
+/** A folder granted through the system picker. */
+private class SafFolder(context: Context, private val treeUri: Uri) : BackupFolder {
+    private val resolver = context.contentResolver
+    private var documents: MutableMap<String, Uri>? = null
+
+    override fun names(): Set<String>? = list()?.keys
+
+    override fun read(name: String): InputStream? =
+        list()?.get(name)?.let { uri -> runCatching { resolver.openInputStream(uri) }.getOrNull() }
+
+    override fun write(name: String, block: (OutputStream) -> Unit): Boolean {
+        val known = list() ?: return false
+        val uri = known[name] ?: create(name)?.also { known[name] = it } ?: return false
+        return runCatching {
+            resolver.openOutputStream(uri, "wt")?.use { block(it); true } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun create(name: String): Uri? = runCatching {
+        DocumentsContract.createDocument(
+            resolver,
+            DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            ),
+            if (name.endsWith(".gz")) "application/gzip" else "application/json",
+            name,
+        )
+    }.getOrNull()
+
+    private fun list(): MutableMap<String, Uri>? {
+        documents?.let { return it }
+        return runCatching {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
+            resolver.query(
+                children,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ),
+                null, null, null,
+            )?.use { cursor ->
+                buildMap {
+                    while (cursor.moveToNext()) {
+                        put(
+                            cursor.getString(1),
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(0)),
+                        )
+                    }
+                }.toMutableMap()
+            }
+        }.getOrNull()?.also { documents = it }
+    }
 }

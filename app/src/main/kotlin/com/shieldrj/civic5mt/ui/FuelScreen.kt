@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +58,7 @@ import com.shieldrj.civic5mt.core.fuelBlend
 import com.shieldrj.civic5mt.core.rangeMiles
 import com.shieldrj.civic5mt.core.splitRange
 import com.shieldrj.civic5mt.data.GasPriceRepository
+import com.shieldrj.civic5mt.core.isClosedLoop
 import com.shieldrj.civic5mt.service.TelemetryService
 import com.shieldrj.civic5mt.service.TelemetryState
 import com.shieldrj.civic5mt.service.saveFuelBlend
@@ -94,11 +96,20 @@ fun FuelScreen(modifier: Modifier = Modifier) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp),
     ) {
-        ReceiptsSection(context, calibration)
-        Spacer(Modifier.height(16.dp))
+        // Range first, because "how far can I go" is what this tab is opened for. A receipt
+        // that is waiting to be entered goes above it: it is the one thing here to act on.
+        val receiptWaiting = calibration.pendingReceipt(System.currentTimeMillis()) != null
+        if (receiptWaiting) {
+            ReceiptsSection(context, calibration)
+            Spacer(Modifier.height(16.dp))
+        }
 
         TankAndRangeCard(metrics = metrics, live = live)
-        Spacer(Modifier.height(16.dp))
+
+        if (!receiptWaiting) {
+            ReceiptsSection(context, calibration)
+            Spacer(Modifier.height(16.dp))
+        }
 
         if (live) {
             LiveCombustionCard(metrics = metrics, trip = trip, stoichAfr = blend.stoichAfr)
@@ -202,7 +213,8 @@ private fun ReceiptsSection(
                     CardHeader("FILL-UPS & RECEIPTS")
                     Text(
                         text = "Log by hand",
-                        color = CivicColors.Accent,
+                        color = CivicColors.Ink,
+                        textDecoration = TextDecoration.Underline,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
@@ -243,7 +255,8 @@ private fun ReceiptsSection(
                                 Spacer(Modifier.width(12.dp))
                                 Text(
                                     text = "Change",
-                                    color = CivicColors.Accent,
+                                    color = CivicColors.Ink,
+                                    textDecoration = TextDecoration.Underline,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier
@@ -553,6 +566,7 @@ private fun TankAndRangeCard(
             )
         }
     }
+    Spacer(Modifier.height(16.dp))
 }
 
 // ── 3. Live Combustion (Connected only) ─────────────────────────────────────────
@@ -581,7 +595,7 @@ private fun LiveCombustionCard(
         ) {
             CardHeader("LIVE COMBUSTION")
             Text(
-                text = if (isDfco) "Fuel cut (DFCO)" else "Closed loop",
+                text = if (isDfco) "Fuel cut (DFCO)" else fuelLoopLabel(metrics.fuelSystemStatus) ?: "",
                 color = if (isDfco) CivicColors.Good else CivicColors.Ink3,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -632,6 +646,17 @@ private fun LiveCombustionCard(
             )
         }
     }
+}
+
+/**
+ * The fuelling mode in two words, or null when the car has not said.
+ *
+ * This header used to read "Closed loop" whenever fuel was not cut, including on a cold engine
+ * whose own status line, a few rows down, said open loop.
+ */
+internal fun fuelLoopLabel(status: Int?): String? = when (status) {
+    null, 0 -> null
+    else -> if (isClosedLoop(status)) "Closed loop" else "Open loop"
 }
 
 // ── 4. Costco Gas Prices ────────────────────────────────────────────────────────
@@ -718,7 +743,7 @@ private fun CostcoSection(
                             text = regular?.let { "$%.3f".format(it) } ?: "—",
                             color = when {
                                 regular == null -> CivicColors.Ink4
-                                regular == cheapest -> CivicColors.Accent
+                                regular == cheapest -> CivicColors.Good
                                 else -> CivicColors.Ink
                             },
                             fontSize = 16.sp,
@@ -799,7 +824,7 @@ private fun FuelBlendCard(
                         Modifier
                             .fillMaxWidth()
                             .height(2.dp)
-                            .background(if (selected) CivicColors.Accent else CivicColors.Hairline),
+                            .background(if (selected) CivicColors.Ink else CivicColors.Hairline),
                     )
                 }
             }
@@ -994,8 +1019,8 @@ private fun ReceiptCard(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF15181C))
-            .border(1.dp, CivicColors.Accent, RoundedCornerShape(18.dp))
+            .background(CivicColors.Surface)
+            .border(1.dp, CivicColors.Ink3, RoundedCornerShape(18.dp))
             .padding(18.dp),
     ) {
         Text(title, color = CivicColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -1026,12 +1051,12 @@ private fun ReceiptCard(
                     .width(18.dp)
                     .height(18.dp)
                     .background(
-                        if (toShutoff) CivicColors.Accent else Color.Transparent,
+                        if (toShutoff) CivicColors.Ink else Color.Transparent,
                         RoundedCornerShape(3.dp),
                     )
                     .border(
                         1.dp,
-                        if (toShutoff) CivicColors.Accent else CivicColors.Ink4,
+                        if (toShutoff) CivicColors.Ink else CivicColors.Ink4,
                         RoundedCornerShape(3.dp),
                     ),
             )
@@ -1046,7 +1071,7 @@ private fun ReceiptCard(
                 .fillMaxWidth()
                 .height(50.dp)
                 .background(
-                    if (ready) CivicColors.Accent else CivicColors.Hairline,
+                    if (ready) CivicColors.Ink else CivicColors.Hairline,
                     RoundedCornerShape(14.dp),
                 )
                 .then(
@@ -1071,7 +1096,7 @@ private fun ReceiptCard(
         ) {
             Text(
                 text = if (ready) "Save" else "Enter the gallons",
-                color = if (ready) CivicColors.Ink else CivicColors.Ink4,
+                color = if (ready) CivicColors.Ground else CivicColors.Ink4,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1141,7 +1166,7 @@ private fun EntryField(
             },
             singleLine = true,
             textStyle = TextStyle(color = CivicColors.Ink, fontSize = 16.sp),
-            cursorBrush = SolidColor(CivicColors.Accent),
+            cursorBrush = SolidColor(CivicColors.Ink),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth(),
         )
