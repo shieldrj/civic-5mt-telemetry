@@ -6,12 +6,17 @@ import com.shieldrj.civic5mt.core.ClutchProfile
 import com.shieldrj.civic5mt.core.ClutchSlipIncident
 import com.shieldrj.civic5mt.core.ClutchWearBreakdown
 import com.shieldrj.civic5mt.core.DegradationBreakdown
+import com.shieldrj.civic5mt.core.EngineCondition
 import com.shieldrj.civic5mt.core.FillRecord
 import com.shieldrj.civic5mt.core.FuelCalibrationState
+import com.shieldrj.civic5mt.core.FuelTrimHistory
 import com.shieldrj.civic5mt.core.LifetimeStats
 import com.shieldrj.civic5mt.core.OilConditionGrade
 import com.shieldrj.civic5mt.core.OilLifeProfile
 import com.shieldrj.civic5mt.core.TankState
+import com.shieldrj.civic5mt.core.TrimAlert
+import com.shieldrj.civic5mt.core.TrimDrive
+import com.shieldrj.civic5mt.core.TrimTally
 import org.json.JSONObject
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -490,5 +495,28 @@ class PersistentStoresJsonTest {
             assertTrue(restored.fills.isEmpty())
             assertFalse(restored.calibrated)
         }
+    }
+
+    @Test
+    @DisplayName("the fuel trim history survives a round-trip, warning included")
+    fun fuelTrimsRoundTrip() {
+        val original = FuelTrimHistory(
+            listOf(
+                TrimDrive(
+                    startedAtMillis = 1_798_000_000_000L,
+                    tallies = mapOf(
+                        EngineCondition.IDLE to TrimTally(41, 98.5),
+                        EngineCondition.CLIMB to TrimTally(77, 1_010.25),
+                    ),
+                    alert = TrimAlert(1_798_000_900_000L, 16, EngineCondition.CLIMB, 3010, 62),
+                ),
+                TrimDrive(
+                    startedAtMillis = 1_798_100_000_000L,
+                    alert = TrimAlert(1_798_100_900_000L, -13, null, 2010, 40),
+                ),
+            ),
+        )
+
+        assertEquals(original, parseFuelTrims(JSONObject(fuelTrimsToJson(original).toString())))
     }
 }

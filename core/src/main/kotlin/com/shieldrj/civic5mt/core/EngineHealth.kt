@@ -83,8 +83,9 @@ object EngineHealthRules {
 }
 
 sealed interface EngineIssue {
-    data class LeanFuelTrim(val trimPercent: Int) : EngineIssue
-    data class RichFuelTrim(val trimPercent: Int) : EngineIssue
+    /** [condition] is what the engine was doing for most of the readings, when that is known. */
+    data class LeanFuelTrim(val trimPercent: Int, val condition: EngineCondition? = null) : EngineIssue
+    data class RichFuelTrim(val trimPercent: Int, val condition: EngineCondition? = null) : EngineIssue
     data class ThermostatCold(val coolantF: Int) : EngineIssue
     data class RoughIdle(val minRpm: Int, val maxRpm: Int) : EngineIssue
 }
@@ -97,6 +98,9 @@ class EngineHealthMonitor {
     private var richSustainSec: Double = 0.0
     private var lastReportedTrimPct: Int = 0
     private var trimIssue: EngineIssue? = null
+
+    /** What the engine was doing at each reading of the streak being counted. */
+    private val streakConditions = mutableListOf<EngineCondition?>()
 
     private var roadDriveSec: Double = 0.0
     private var reachedOperatingTemp: Boolean = false
@@ -123,6 +127,7 @@ class EngineHealthMonitor {
         trimSampledAtMillis: Long?,
         outsideAirC: Double?,
         dtSec: Double,
+        mafGramsPerSec: Double? = null,
     ): EngineIssue? {
         if (rpm < CivicSpecs.ENGINE_RUNNING_RPM || dtSec <= 0.0) {
             stationaryIdleSec = 0.0
@@ -152,10 +157,8 @@ class EngineHealthMonitor {
         // ticks between readings add time to a streak but never start or extend one.
         if (trimSampledAtMillis != null && trimSampledAtMillis != lastTrimSampleAt) {
             lastTrimSampleAt = trimSampledAtMillis
-            val warmEnoughForTrim = coolantF >= 158
-            val closedLoop = fuelSystemStatus == null || isClosedLoop(fuelSystemStatus)
             val totalTrim = stft + ltft
-            val judged = warmEnoughForTrim && closedLoop
+            val judged = FuelTrimRules.isJudgeable(coolantF, fuelSystemStatus)
             val isLean = judged && (ltft >= EngineHealthRules.LTFT_WARN_PERCENT ||
                 totalTrim >= EngineHealthRules.TOTAL_TRIM_WARN_PERCENT)
             val isRich = judged && (ltft <= -EngineHealthRules.LTFT_WARN_PERCENT ||
@@ -168,6 +171,11 @@ class EngineHealthMonitor {
             if (!isRich) {
                 richReadings = 0
                 richSustainSec = 0.0
+            }
+            // A streak starting now must not inherit the conditions of the one before it.
+            if (leanReadings == 0 && richReadings == 0) streakConditions.clear()
+            if (isLean || isRich) {
+                streakConditions += FuelTrimRules.conditionOf(rpm, speedKmh, mafGramsPerSec)
             }
             if (isLean) {
                 leanReadings++
@@ -186,11 +194,11 @@ class EngineHealthMonitor {
         if (leanReadings >= EngineHealthRules.TRIM_MIN_READINGS &&
             leanSustainSec >= EngineHealthRules.TRIM_SUSTAIN_SEC
         ) {
-            trimIssue = EngineIssue.LeanFuelTrim(lastReportedTrimPct)
+            trimIssue = EngineIssue.LeanFuelTrim(lastReportedTrimPct, streakCondition())
         } else if (richReadings >= EngineHealthRules.TRIM_MIN_READINGS &&
             richSustainSec >= EngineHealthRules.TRIM_SUSTAIN_SEC
         ) {
-            trimIssue = EngineIssue.RichFuelTrim(lastReportedTrimPct)
+            trimIssue = EngineIssue.RichFuelTrim(lastReportedTrimPct, streakCondition())
         }
 
         // 3. Warm idle stability tracking
@@ -248,8 +256,15 @@ class EngineHealthMonitor {
         return activeIssue
     }
 
+    /** The condition behind more than half of the streak, or null when it was a mixture. */
+    private fun streakCondition(): EngineCondition? =
+        EngineCondition.entries.firstOrNull { c ->
+            streakConditions.count { it == c } * 2 > streakConditions.size
+        }
+
     fun resetForDrive() {
         lastTrimSampleAt = null
+        streakConditions.clear()
         leanReadings = 0
         richReadings = 0
         leanSustainSec = 0.0
@@ -323,15 +338,25 @@ fun engineIssueHealthStatus(issue: EngineIssue?): VehicleHealthStatus? = when (i
     is EngineIssue.LeanFuelTrim -> VehicleHealthStatus(
         level = HealthLevel.ADVISORY,
         summary = "LEAN FUEL MIXTURE · +${issue.trimPercent}%",
-        detail = "ECU is consistently adding +${issue.trimPercent}% fuel. Check for a cracked " +
-            "rubber intake boot, vacuum leak, or dirty MAF sensor.",
+        detail = "The engine has too little fuel for the air it is getting, so the computer is " +
+            "adding ${issue.trimPercent}% more. " + when (issue.condition) {
+            EngineCondition.IDLE ->
+                "It is happening at idle, which points to a small air leak such as a cracked " +
+                    "intake boot or vacuum hose."
+            EngineCondition.CLIMB ->
+                "It is happening while the engine works hard, which points to fuel supply or a " +
+                    "dirty air-flow sensor rather than a vacuum leak."
+            EngineCondition.CRUISE, null ->
+                "The cause could be an air leak, a dirty air-flow sensor or fuel supply."
+        } + " Health → Codes compares it across recent drives.",
     )
 
     is EngineIssue.RichFuelTrim -> VehicleHealthStatus(
         level = HealthLevel.ADVISORY,
         summary = "RICH FUEL MIXTURE · ${issue.trimPercent}%",
-        detail = "ECU is consistently pulling ${issue.trimPercent}% fuel back. Check for a " +
-            "clogged air filter, leaking evap purge valve, or sticking fuel injector.",
+        detail = "The engine is getting more fuel than it needs, so the computer is removing " +
+            "${abs(issue.trimPercent)}%. Check for a purge valve stuck open or a leaking " +
+            "fuel injector.",
     )
 
     is EngineIssue.ThermostatCold -> VehicleHealthStatus(

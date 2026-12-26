@@ -581,20 +581,34 @@ class Elm327Client(
             "010E" -> PidParsers.timingAdvance(pollPid("010E"))?.let { s = s.copy(timingAdvance = it) }
             "012F" -> PidParsers.fuelLevelPercent(pollPid("012F"))?.let { s = s.copy(fuelLevelPercent = it) }
             "011F" -> PidParsers.engineRuntimeSec(pollPid("011F"))?.let { s = s.copy(engineRuntimeSec = it) }
-            "0107" -> PidParsers.longTermFuelTrim(pollPid("0107"))?.let {
-                s = s.copy(ltft = it, fuelTrimSampledAtMillis = clock.nowMillis())
-            }
+            "0107" -> s = pollFuelTrims(s)
             "0103" -> PidParsers.fuelSystemStatus(pollPid("0103"))?.let { s = s.copy(fuelSystemStatus = it) }
             "0145" -> PidParsers.relativeThrottlePercent(pollPid("0145"))?.let { s = s.copy(relativeThrottlePos = it) }
-            "0106" -> {
-                PidParsers.shortTermFuelTrim(pollPid("0106"))?.let {
-                    s = s.copy(stft = it, fuelTrimSampledAtMillis = clock.nowMillis())
-                }
-                s = pollSeparateLambda(s)
-            }
+            "0106" -> s = pollSeparateLambda(pollFuelTrims(s))
             AIR_SLOT -> s = pollOutsideAir(s)
         }
         return s
+    }
+
+    /**
+     * Both trims together, in either trim slot.
+     *
+     * They are judged as a sum, and the short-term half moves several percent a second, so
+     * halves read six cycles apart could add up to a total the engine never had. The stamp
+     * moves only when both answered, for the same reason.
+     */
+    private suspend fun pollFuelTrims(prev: RawObdData): RawObdData {
+        val short = PidParsers.shortTermFuelTrim(pollPid("0106"))
+        val long = PidParsers.longTermFuelTrim(pollPid("0107"))
+        return prev.copy(
+            stft = short ?: prev.stft,
+            ltft = long ?: prev.ltft,
+            fuelTrimSampledAtMillis = if (short != null && long != null) {
+                clock.nowMillis()
+            } else {
+                prev.fuelTrimSampledAtMillis
+            },
+        )
     }
 
     /**
@@ -636,9 +650,9 @@ class Elm327Client(
          *
          * The repeated entries are the point, not padding. Coolant, load, fuel-system status,
          * outside air and post-catalyst O2 come round every six cycles - the rate the old
-         * `% 6` tier ran at - while the trims, fuel level, runtime, timing, volts and relative
-         * throttle come round every forty-two. None of that second group feeds an integrator,
-         * and all of them move on a multi-second timescale.
+         * `% 6` tier ran at - while fuel level, runtime, timing, volts and relative
+         * throttle come round every forty-two, and the pair of trims twice in that. None of
+         * that second group feeds an integrator.
          *
          * Two changes worth knowing about:
          *

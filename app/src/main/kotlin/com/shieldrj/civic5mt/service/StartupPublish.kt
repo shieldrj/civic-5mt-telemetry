@@ -5,7 +5,9 @@ import com.shieldrj.civic5mt.core.ClutchProfileStore
 import com.shieldrj.civic5mt.core.DtcReportStore
 import com.shieldrj.civic5mt.core.FuelBlendId
 import com.shieldrj.civic5mt.core.FuelCalibrationStore
+import com.shieldrj.civic5mt.core.FuelTrimStore
 import com.shieldrj.civic5mt.core.InMemoryDtcReportStore
+import com.shieldrj.civic5mt.core.InMemoryFuelTrimStore
 import com.shieldrj.civic5mt.core.InMemoryTankStore
 import com.shieldrj.civic5mt.core.LifetimeStore
 import com.shieldrj.civic5mt.core.OilLifeEngine
@@ -52,6 +54,7 @@ internal fun publishPersistedRecords(
     blend: FuelBlendId,
     tank: TankStore = InMemoryTankStore(),
     dtcReport: DtcReportStore = InMemoryDtcReportStore(),
+    fuelTrims: FuelTrimStore = InMemoryFuelTrimStore(),
 ) {
     lifetime.load()?.let { TelemetryState.setLifetime(it) }
 
@@ -87,6 +90,7 @@ internal fun publishPersistedRecords(
     }
 
     dtcReport.load()?.let { TelemetryState.setDtcReport(it) }
+    fuelTrims.load()?.let { TelemetryState.setFuelTrims(it) }
 
     TelemetryState.setFuelBlend(blend)
 }
@@ -100,4 +104,5 @@ fun publishStoredRecords(context: android.content.Context) = publishPersistedRec
     blend = loadFuelBlend(context),
     tank = PrefsTankStore(context),
     dtcReport = PrefsDtcReportStore(context),
+    fuelTrims = PrefsFuelTrimStore(context),
 )

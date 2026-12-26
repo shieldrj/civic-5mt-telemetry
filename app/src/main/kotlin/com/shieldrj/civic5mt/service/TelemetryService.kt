@@ -24,6 +24,7 @@ import com.shieldrj.civic5mt.core.ConnectionStatus
 import com.shieldrj.civic5mt.core.DtcScanner
 import com.shieldrj.civic5mt.core.Elm327Client
 import com.shieldrj.civic5mt.core.FuelCalibrationEngine
+import com.shieldrj.civic5mt.core.FuelTrimStudy
 import com.shieldrj.civic5mt.core.HealthLevel
 import com.shieldrj.civic5mt.core.ReceiptOutcome
 import com.shieldrj.civic5mt.core.ObdTransportError
@@ -138,12 +139,14 @@ class TelemetryService : Service() {
             clutchHealth = ClutchHealthEngine(PrefsClutchProfileStore(applicationContext)),
             tank = TankTracker(PrefsTankStore(applicationContext)),
             fuelCalibration = FuelCalibrationEngine(PrefsFuelCalibrationStore(applicationContext)),
+            fuelTrims = FuelTrimStudy(PrefsFuelTrimStore(applicationContext)),
         )
         TelemetryState.setLifetime(manager.getLifetimeStats())
         TelemetryState.setOil(manager.oilLife.getProfile())
         TelemetryState.setClutch(manager.clutchHealth.getProfile())
         TelemetryState.setCalibration(manager.getCalibration())
         TelemetryState.setTank(manager.tank.get())
+        TelemetryState.setFuelTrims(manager.fuelTrims.history)
         PrefsDtcReportStore(applicationContext).load()?.let {
             manager.setDtcReport(it)
             TelemetryState.setDtcReport(it)
@@ -338,12 +341,13 @@ class TelemetryService : Service() {
     }
 
     /**
-     * Publishes the fill record when a tick changed it, and asks for the receipt of a new fill.
+     * Publishes the fuel trim history and the fill record when a tick changed them, and asks for the receipt of a new fill.
      *
      * The record changes rarely - a fill, and the minute after it while the gauge settles - so
      * comparing by identity costs nothing on the other ten thousand ticks of a drive.
      */
     private fun publishFillRecord() {
+        TelemetryState.setFuelTrims(manager.fuelTrims.history)
         val current = manager.getCalibration()
         if (current === TelemetryState.calibration.value) return
         val previousCount = TelemetryState.calibration.value.fills.size
