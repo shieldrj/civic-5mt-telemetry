@@ -10,6 +10,10 @@ import com.shieldrj.civic5mt.core.FuelCalibrationState
 import com.shieldrj.civic5mt.core.FuelCalibrationStore
 import com.shieldrj.civic5mt.core.InMemoryClutchProfileStore
 import com.shieldrj.civic5mt.core.InMemoryDtcReportStore
+import com.shieldrj.civic5mt.core.InMemoryFuelTrimStore
+import com.shieldrj.civic5mt.core.FuelTrimHistory
+import com.shieldrj.civic5mt.core.FuelTrimStore
+import com.shieldrj.civic5mt.core.TrimDrive
 import com.shieldrj.civic5mt.core.InMemoryFuelCalibrationStore
 import com.shieldrj.civic5mt.core.InMemoryLifetimeStore
 import com.shieldrj.civic5mt.core.InMemoryOilProfileStore
@@ -57,6 +61,7 @@ class StartupPublishTest {
         TelemetryState.setCalibration(FuelCalibrationState())
         TelemetryState.setTank(TankState())
         TelemetryState.setDtcReport(null)
+        TelemetryState.setFuelTrims(FuelTrimHistory())
         TelemetryState.setFuelBlend(FuelBlendId.E10)
     }
 
@@ -68,7 +73,8 @@ class StartupPublishTest {
         blend: FuelBlendId = FuelBlendId.E10,
         tank: TankStore = InMemoryTankStore(),
         dtcReport: DtcReportStore = InMemoryDtcReportStore(),
-    ) = publishPersistedRecords(lifetime, oil, clutch, calibration, blend, tank, dtcReport)
+        fuelTrims: FuelTrimStore = InMemoryFuelTrimStore(),
+    ) = publishPersistedRecords(lifetime, oil, clutch, calibration, blend, tank, dtcReport, fuelTrims)
 
     /** A store holding a real profile, without spelling out eighteen fields nobody reads. */
     private fun seededClutchStore(engagements: Int): InMemoryClutchProfileStore {
@@ -163,6 +169,16 @@ class StartupPublishTest {
             publish(dtcReport = InMemoryDtcReportStore(report))
 
             assertEquals(report, TelemetryState.dtcReport.value)
+        }
+
+        @Test
+        @DisplayName("publishes the fuel trim history so the mixture verdict works parked")
+        fun publishesFuelTrims() {
+            val stored = FuelTrimHistory(listOf(TrimDrive(startedAtMillis = 1_700_000_000_000L)))
+
+            publish(fuelTrims = InMemoryFuelTrimStore(stored))
+
+            assertEquals(stored, TelemetryState.fuelTrims.value)
         }
     }
 

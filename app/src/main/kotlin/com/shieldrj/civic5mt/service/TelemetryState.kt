@@ -5,6 +5,7 @@ import com.shieldrj.civic5mt.core.ConnectionStatus
 import com.shieldrj.civic5mt.core.DtcScanReport
 import com.shieldrj.civic5mt.core.FuelBlendId
 import com.shieldrj.civic5mt.core.FuelCalibrationState
+import com.shieldrj.civic5mt.core.FuelTrimHistory
 import com.shieldrj.civic5mt.core.LifetimeStats
 import com.shieldrj.civic5mt.core.LiveMetrics
 import com.shieldrj.civic5mt.core.OilLifeProfile
@@ -71,6 +72,14 @@ object TelemetryState {
      */
     private val _tank = MutableStateFlow(TankState())
     val tank: StateFlow<TankState> = _tank.asStateFlow()
+
+    /** How much fuel the computer has been adding, by condition. Read parked, like the scan. */
+    private val _fuelTrims = MutableStateFlow(FuelTrimHistory())
+    val fuelTrims: StateFlow<FuelTrimHistory> = _fuelTrims.asStateFlow()
+
+    internal fun setFuelTrims(history: FuelTrimHistory) {
+        _fuelTrims.value = history
+    }
 
     /** Human-readable progress during the handshake, and the failure text if it fails. */
     private val _statusMessage = MutableStateFlow("Not connected")

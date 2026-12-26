@@ -15,11 +15,14 @@ import com.shieldrj.civic5mt.core.DtcCodec
 import com.shieldrj.civic5mt.core.DtcReportStore
 import com.shieldrj.civic5mt.core.DtcScanReport
 import com.shieldrj.civic5mt.core.DtcStatusType
+import com.shieldrj.civic5mt.core.EngineCondition
 import com.shieldrj.civic5mt.core.FillRecord
 import com.shieldrj.civic5mt.core.FreezeFrame
 import com.shieldrj.civic5mt.core.FuelBlendId
 import com.shieldrj.civic5mt.core.FuelCalibrationState
 import com.shieldrj.civic5mt.core.FuelCalibrationStore
+import com.shieldrj.civic5mt.core.FuelTrimHistory
+import com.shieldrj.civic5mt.core.FuelTrimStore
 import com.shieldrj.civic5mt.core.GasPrice
 import com.shieldrj.civic5mt.core.GasPriceSnapshot
 import com.shieldrj.civic5mt.core.HONDA_DTC_DATABASE
@@ -33,6 +36,9 @@ import com.shieldrj.civic5mt.core.ReadinessMonitorStatus
 import com.shieldrj.civic5mt.core.ScannedDtc
 import com.shieldrj.civic5mt.core.TankState
 import com.shieldrj.civic5mt.core.TankStore
+import com.shieldrj.civic5mt.core.TrimAlert
+import com.shieldrj.civic5mt.core.TrimDrive
+import com.shieldrj.civic5mt.core.TrimTally
 import com.shieldrj.civic5mt.core.UNKNOWN_MONITORS
 import com.shieldrj.civic5mt.core.withUsableCalibration
 import com.shieldrj.civic5mt.core.withUsableIncidents
@@ -79,6 +85,7 @@ private const val KEY_LAST_BACKUP_AT = "last_backup_at"
 private const val KEY_GAS_PRICES = "costco_gas_prices_v1"
 private const val KEY_FUEL_CALIBRATION = "civic_2013_fuel_calibration_v1"
 private const val KEY_DTC_REPORT = "civic_2013_dtc_report_v1"
+private const val KEY_FUEL_TRIMS = "civic_2013_fuel_trims_v1"
 
 private const val TAG = "PersistentStores"
 
@@ -946,6 +953,75 @@ internal fun parseDtcReport(json: JSONObject): DtcScanReport {
     )
 }
 
+// ── Fuel trims by condition ──────────────────────────────────────────────────────
+
+class PrefsFuelTrimStore(context: Context) : FuelTrimStore {
+    private val prefs = telemetryPrefs(context)
+
+    override fun load(): FuelTrimHistory? {
+        val raw = prefs.getString(KEY_FUEL_TRIMS, null) ?: return null
+        return runCatching { parseFuelTrims(JSONObject(raw)) }
+            .onFailure { Log.w(TAG, "Fuel trim history unreadable, ignoring", it) }
+            .getOrNull()
+    }
+
+    override fun save(history: FuelTrimHistory) {
+        prefs.edit().putString(KEY_FUEL_TRIMS, fuelTrimsToJson(history).toString()).apply()
+    }
+}
+
+internal fun fuelTrimsToJson(history: FuelTrimHistory): JSONObject {
+    val drives = JSONArray()
+    for (d in history.drives) {
+        val tallies = JSONObject()
+        for ((condition, t) in d.tallies) {
+            tallies.put(condition.name, JSONObject().put("count", t.count).put("sum", t.sumPercent))
+        }
+        val drive = JSONObject().put("startedAt", d.startedAtMillis).put("tallies", tallies)
+        d.alert?.let { a ->
+            drive.put(
+                "alert",
+                JSONObject()
+                    .put("at", a.atMillis)
+                    .put("trim", a.trimPercent)
+                    .put("condition", a.condition?.name ?: JSONObject.NULL)
+                    .put("rpm", a.rpm)
+                    .put("mph", a.speedMph),
+            )
+        }
+        drives.put(drive)
+    }
+    return JSONObject().put("drives", drives)
+}
+
+internal fun parseFuelTrims(json: JSONObject): FuelTrimHistory {
+    val drives = json.optJSONArray("drives") ?: JSONArray()
+    return FuelTrimHistory(
+        (0 until drives.length()).map { i ->
+            val d = drives.getJSONObject(i)
+            val stored = d.optJSONObject("tallies") ?: JSONObject()
+            TrimDrive(
+                startedAtMillis = d.getLong("startedAt"),
+                tallies = EngineCondition.entries.mapNotNull { c ->
+                    stored.optJSONObject(c.name)?.let {
+                        c to TrimTally(it.getInt("count"), it.getDouble("sum"))
+                    }
+                }.toMap(),
+                alert = d.optJSONObject("alert")?.let { a ->
+                    TrimAlert(
+                        atMillis = a.getLong("at"),
+                        trimPercent = a.getInt("trim"),
+                        condition = EngineCondition.entries
+                            .firstOrNull { it.name == a.optString("condition") },
+                        rpm = a.optInt("rpm"),
+                        speedMph = a.optInt("mph"),
+                    )
+                },
+            )
+        },
+    )
+}
+
 // ── The backup document itself ───────────────────────────────────────────────────
 
 /**
@@ -966,6 +1042,7 @@ fun snapshotRecords(context: Context): JSONObject {
         .put(KEY_FUEL_BLEND, prefs.getString(KEY_FUEL_BLEND, null) ?: JSONObject.NULL)
         .put(KEY_FUEL_CALIBRATION, prefs.getString(KEY_FUEL_CALIBRATION, null) ?: JSONObject.NULL)
         .put(KEY_DTC_REPORT, prefs.getString(KEY_DTC_REPORT, null) ?: JSONObject.NULL)
+        .put(KEY_FUEL_TRIMS, prefs.getString(KEY_FUEL_TRIMS, null) ?: JSONObject.NULL)
 }
 
 /**
@@ -1027,6 +1104,14 @@ fun restoreRecords(context: Context, backup: JSONObject): List<String> {
             .getOrNull()?.let {
                 PrefsDtcReportStore(context).save(it)
                 messages += "last diagnostic scan"
+            }
+    }
+
+    if (prefs.getString(KEY_FUEL_TRIMS, null) == null && !backup.isNull(KEY_FUEL_TRIMS)) {
+        runCatching { parseFuelTrims(JSONObject(backup.getString(KEY_FUEL_TRIMS))) }
+            .getOrNull()?.let {
+                PrefsFuelTrimStore(context).save(it)
+                messages += "fuel mixture history"
             }
     }
 

@@ -30,6 +30,7 @@ class TelemetryManager(
     val fuelCalibration: FuelCalibrationEngine = FuelCalibrationEngine(clock = clock),
     val charging: ChargingMonitor = ChargingMonitor(),
     val engineHealth: EngineHealthMonitor = EngineHealthMonitor(),
+    val fuelTrims: FuelTrimStudy = FuelTrimStudy(clock = clock),
     private val gearCalculator: GearCalculatorEngine = GearCalculatorEngine(clock),
 ) {
     var shiftMode: ShiftMode = ShiftMode.ECO
@@ -280,7 +281,22 @@ class TelemetryManager(
             trimSampledAtMillis = raw.fuelTrimSampledAtMillis,
             outsideAirC = raw.ambientC,
             dtSec = integrationDtSec,
+            mafGramsPerSec = raw.maf,
         )
+        // Real driving only: the bench's invented trims must not reach a diagnosis.
+        if (isRealDrive && readingsAreFresh) {
+            fuelTrims.observe(
+                rpm = raw.rpm,
+                speedKmh = raw.speedKmh,
+                mafGramsPerSec = raw.maf,
+                coolantF = coolantF,
+                stft = raw.stft,
+                ltft = raw.ltft,
+                fuelSystemStatus = raw.fuelSystemStatus,
+                trimSampledAtMillis = raw.fuelTrimSampledAtMillis,
+            )
+            fuelTrims.noteIssue(engineHealth.activeIssue, raw.rpm, raw.speedKmh)
+        }
 
         val health = evaluateHealthStatus(
             rpm = raw.rpm,
@@ -563,6 +579,7 @@ class TelemetryManager(
         clutchHealth.saveProfile()
         tank.flush()
         fuelCalibration.flush()
+        fuelTrims.flush()
     }
 
     fun resetTrip() {
@@ -571,6 +588,7 @@ class TelemetryManager(
         // never on this drive - so the peak it rests on has to start over with the trip.
         charging.resetForDrive()
         engineHealth.resetForDrive()
+        fuelTrims.startDrive()
     }
 
     /**

@@ -27,9 +27,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shieldrj.civic5mt.core.ConnectionStatus
 import com.shieldrj.civic5mt.core.DtcSeverity
+import com.shieldrj.civic5mt.core.EngineCondition
+import com.shieldrj.civic5mt.core.FuelTrimHistory
+import com.shieldrj.civic5mt.core.FuelTrimRules
 import com.shieldrj.civic5mt.core.HealthLevel
+import com.shieldrj.civic5mt.core.MixtureVerdict
 import com.shieldrj.civic5mt.core.MonitorState
 import com.shieldrj.civic5mt.core.ScannedDtc
+import com.shieldrj.civic5mt.core.diagnoseMixture
 import com.shieldrj.civic5mt.core.dtcHealthStatus
 import com.shieldrj.civic5mt.service.TelemetryService
 import com.shieldrj.civic5mt.service.TelemetryState
@@ -49,6 +54,8 @@ fun CodesSection(modifier: Modifier = Modifier) {
     val scanning by TelemetryState.scanning.collectAsStateWithLifecycle()
     val connection by TelemetryState.connection.collectAsStateWithLifecycle()
     val metrics by TelemetryState.metrics.collectAsStateWithLifecycle()
+    val fuelTrims by TelemetryState.fuelTrims.collectAsStateWithLifecycle()
+    val calibration by TelemetryState.calibration.collectAsStateWithLifecycle()
     var confirmingClear by remember { mutableStateOf(false) }
 
     val connected = connection == ConnectionStatus.CONNECTED
@@ -145,6 +152,12 @@ fun CodesSection(modifier: Modifier = Modifier) {
                 }
             }
         }
+
+        Spacer(Modifier.height(16.dp))
+        FuelMixtureCard(
+            history = fuelTrims,
+            pumpFuelFactor = calibration.fuelCorrectionFactor.takeIf { calibration.fuelCalibrated },
+        )
 
         report?.let { r ->
             if (r.totalDtcCount > 0) {
@@ -248,6 +261,90 @@ fun CodesSection(modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/**
+ * How much fuel the computer adds while idling, cruising and climbing, and what that points to.
+ *
+ * The three figures are shown beside the verdict because a mechanic will ask for them, and
+ * because the warning on its own never said which of its possible causes fitted.
+ */
+@Composable
+private fun FuelMixtureCard(history: FuelTrimHistory, pumpFuelFactor: Double?) {
+    val finding = remember(history, pumpFuelFactor) { diagnoseMixture(history, pumpFuelFactor) }
+
+    PanelCard {
+        Text(
+            text = "FUEL MIXTURE",
+            color = CivicColors.Ink3,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 2.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = finding.headline,
+            color = when (finding.verdict) {
+                MixtureVerdict.GATHERING -> CivicColors.Ink
+                MixtureVerdict.NORMAL -> CivicColors.Good
+                else -> CivicColors.Warn
+            },
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(text = finding.detail, color = CivicColors.Ink2, fontSize = 14.sp, lineHeight = 20.sp)
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "Extra fuel the computer adds, last ${FuelTrimRules.RECENT_DRIVES} drives",
+            color = CivicColors.Ink3,
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(4.dp))
+        EngineCondition.entries.forEach { condition ->
+            val tally = history.recentTally(condition)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(text = condition.label(), color = CivicColors.Ink2, fontSize = 14.sp)
+                Text(
+                    text = if (tally.count >= FuelTrimRules.MIN_READINGS) {
+                        String.format(java.util.Locale.US, "%+.0f%%", tally.average)
+                    } else {
+                        "Not enough yet"
+                    },
+                    color = if (tally.count >= FuelTrimRules.MIN_READINGS) {
+                        CivicColors.Ink
+                    } else {
+                        CivicColors.Ink3
+                    },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        history.recentAlerts.lastOrNull()?.let { alert ->
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Last warning " +
+                    DateUtils.getRelativeTimeSpanString(alert.atMillis).toString() +
+                    String.format(java.util.Locale.US, ": %+d%%", alert.trimPercent) +
+                    (alert.condition?.let { " while " + it.label().lowercase() } ?: "") +
+                    ", ${alert.speedMph} mph, ${alert.rpm} rpm",
+                color = CivicColors.Ink3,
+                fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+private fun EngineCondition.label(): String = when (this) {
+    EngineCondition.IDLE -> "Idling"
+    EngineCondition.CRUISE -> "Cruising"
+    EngineCondition.CLIMB -> "Climbing or working hard"
 }
 
 @Composable
