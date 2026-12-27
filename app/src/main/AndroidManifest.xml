@@ -114,6 +114,16 @@
                 android:resource="@xml/tank_widget_info" />
         </receiver>
 
+        <!-- Hands the car history file to the app picked in the share sheet, and nothing else. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
     </application>
 
 </manifest>

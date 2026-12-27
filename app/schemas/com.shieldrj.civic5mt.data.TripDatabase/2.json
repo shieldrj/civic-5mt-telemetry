@@ -1,0 +1,337 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "e04413229ac38c8cbd97f7c142ab007f",
+    "entities": [
+      {
+        "tableName": "trips",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `started_at` INTEGER NOT NULL, `ended_at` INTEGER, `distance_miles` REAL NOT NULL, `fuel_gallons` REAL NOT NULL, `avg_mpg` REAL NOT NULL, `duration_sec` REAL NOT NULL, `idle_sec` REAL NOT NULL, `coasting_sec` REAL NOT NULL, `max_speed_mph` REAL NOT NULL, `max_rpm` REAL NOT NULL, `eco_score` INTEGER NOT NULL, `simulated` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAt",
+            "columnName": "started_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endedAt",
+            "columnName": "ended_at",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "distanceMiles",
+            "columnName": "distance_miles",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fuelGallons",
+            "columnName": "fuel_gallons",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avgMpg",
+            "columnName": "avg_mpg",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationSec",
+            "columnName": "duration_sec",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "idleSec",
+            "columnName": "idle_sec",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coastingSec",
+            "columnName": "coasting_sec",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxSpeedMph",
+            "columnName": "max_speed_mph",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxRpm",
+            "columnName": "max_rpm",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ecoScore",
+            "columnName": "eco_score",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "simulated",
+            "columnName": "simulated",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "trip_samples",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `trip_id` INTEGER NOT NULL, `at` INTEGER NOT NULL, `speed_mph` REAL NOT NULL, `rpm` REAL NOT NULL, `mpg` REAL NOT NULL, `coolant_c` REAL NOT NULL, `throttle_pct` REAL NOT NULL, `lambda` REAL, `maf_gps` REAL, `load_pct` REAL, `stft` REAL, `ltft` REAL, `fuel_status` INTEGER, `volts` REAL, `timing_deg` REAL, `outside_c` REAL, `fuel_level_pct` REAL, `post_cat_volts` REAL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tripId",
+            "columnName": "trip_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "at",
+            "columnName": "at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "speedMph",
+            "columnName": "speed_mph",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rpm",
+            "columnName": "rpm",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mpg",
+            "columnName": "mpg",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coolantC",
+            "columnName": "coolant_c",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "throttlePct",
+            "columnName": "throttle_pct",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lambda",
+            "columnName": "lambda",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "mafGps",
+            "columnName": "maf_gps",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "loadPct",
+            "columnName": "load_pct",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "stft",
+            "columnName": "stft",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "ltft",
+            "columnName": "ltft",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "fuelStatus",
+            "columnName": "fuel_status",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "volts",
+            "columnName": "volts",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "timingDeg",
+            "columnName": "timing_deg",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "outsideC",
+            "columnName": "outside_c",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "fuelLevelPct",
+            "columnName": "fuel_level_pct",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "postCatVolts",
+            "columnName": "post_cat_volts",
+            "affinity": "REAL",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_trip_samples_trip_id",
+            "unique": false,
+            "columnNames": [
+              "trip_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_trip_samples_trip_id` ON `${TABLE_NAME}` (`trip_id`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "warnings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`kind` TEXT NOT NULL, `started_at` INTEGER NOT NULL, `last_seen_at` INTEGER NOT NULL, `critical` INTEGER NOT NULL, `summary` TEXT NOT NULL, `detail` TEXT, `rpm` INTEGER NOT NULL, `speed_mph` INTEGER NOT NULL, `coolant_f` INTEGER NOT NULL, `load_pct` INTEGER, `stft` REAL, `ltft` REAL, `volts` REAL, PRIMARY KEY(`kind`, `started_at`))",
+        "fields": [
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAt",
+            "columnName": "started_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeenAt",
+            "columnName": "last_seen_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "critical",
+            "columnName": "critical",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "summary",
+            "columnName": "summary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "detail",
+            "columnName": "detail",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "rpm",
+            "columnName": "rpm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "speedMph",
+            "columnName": "speed_mph",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coolantF",
+            "columnName": "coolant_f",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "loadPct",
+            "columnName": "load_pct",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "stft",
+            "columnName": "stft",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "ltft",
+            "columnName": "ltft",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "volts",
+            "columnName": "volts",
+            "affinity": "REAL",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "kind",
+            "started_at"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e04413229ac38c8cbd97f7c142ab007f')"
+    ]
+  }
+}

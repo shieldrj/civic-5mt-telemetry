@@ -19,6 +19,8 @@ data class LiveMetrics(
     val throttlePosPercent: Double = 0.0,
     val shortTermFuelTrim: Double = 0.0,
     val longTermFuelTrim: Double = 0.0,
+    /** When the two trims were last read together. Null means they never have been. */
+    val fuelTrimSampledAtMillis: Long? = null,
     val timingAdvanceDeg: Double = 0.0,
     /** PID 24 or 34. Null means the car has neither. */
     val equivalenceRatio: Double? = null,
@@ -140,6 +142,8 @@ data class LiveMetrics(
 
     // Vehicle Health Status
     val healthStatus: VehicleHealthStatus = VehicleHealthStatus(),
+    /** Every warning that is true now, most urgent first. [healthStatus] is the first of them. */
+    val warnings: List<VehicleHealthStatus> = emptyList(),
 
     val timestamp: Long = 0L,
 )

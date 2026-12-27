@@ -124,6 +124,8 @@ dependencies {
     // that zero equals zero, which is worse than having no test at all. This puts the real
     // implementation ahead of the stub so the assertions mean something.
     testImplementation("org.json:json:20260814")
+    // Runs the database upgrade in a real SQLite. See MigrationTest.
+    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")

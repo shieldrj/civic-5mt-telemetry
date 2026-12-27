@@ -113,8 +113,11 @@ class EngineHealthMonitor {
     private var idleMinRpm: Double = Double.MAX_VALUE
     private var idleMaxRpm: Double = 0.0
 
-    var activeIssue: EngineIssue? = null
+    /** Everything wrong right now, the mixture first. */
+    var activeIssues: List<EngineIssue> = emptyList()
         private set
+
+    val activeIssue: EngineIssue? get() = activeIssues.firstOrNull()
 
     fun observe(
         rpm: Double,
@@ -237,21 +240,20 @@ class EngineHealthMonitor {
             idleMaxRpm = 0.0
         }
 
-        activeIssue = when {
-            trimIssue != null -> trimIssue
-
-            overcooledSec >= EngineHealthRules.OVERCOOL_SUSTAIN_SEC ||
-                (!reachedOperatingTemp &&
-                    roadDriveSec >= EngineHealthRules.WARMUP_ROAD_DRIVE_SEC &&
-                    coolantF in 33..EngineHealthRules.COLD_THERMOSTAT_F) ->
-                EngineIssue.ThermostatCold(coolantF)
-
-            huntingIdleSec >= EngineHealthRules.IDLE_ROUGH_SUSTAIN_SEC &&
-                idleMaxRpm > idleMinRpm ->
+        activeIssues = listOfNotNull(
+            trimIssue,
+            EngineIssue.ThermostatCold(coolantF).takeIf {
+                overcooledSec >= EngineHealthRules.OVERCOOL_SUSTAIN_SEC ||
+                    (!reachedOperatingTemp &&
+                        roadDriveSec >= EngineHealthRules.WARMUP_ROAD_DRIVE_SEC &&
+                        coolantF in 33..EngineHealthRules.COLD_THERMOSTAT_F)
+            },
+            if (huntingIdleSec >= EngineHealthRules.IDLE_ROUGH_SUSTAIN_SEC && idleMaxRpm > idleMinRpm) {
                 EngineIssue.RoughIdle(idleMinRpm.roundToInt(), idleMaxRpm.roundToInt())
-
-            else -> null
-        }
+            } else {
+                null
+            },
+        )
 
         return activeIssue
     }
@@ -280,7 +282,7 @@ class EngineHealthMonitor {
         idleDeltaEma = 0.0
         idleMinRpm = Double.MAX_VALUE
         idleMaxRpm = 0.0
-        activeIssue = null
+        activeIssues = emptyList()
     }
 }
 
