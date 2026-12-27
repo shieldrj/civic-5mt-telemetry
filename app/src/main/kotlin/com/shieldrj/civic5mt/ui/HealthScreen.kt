@@ -17,23 +17,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The three questions the Health tab answers.
+ * What the Health tab answers, and the record of what it has said before.
  *
- * They were three separate destinations, which put six entries in a navigation bar built for
+ * The first three were separate destinations, which put six entries in a navigation bar built for
  * four or five. They are one destination now because they are one question asked three ways -
- * is anything wrong with this car - and because two of the three are read in a driveway, not
+ * is anything wrong with this car - and because most of them are read in a driveway, not
  * at speed, so paying one extra tap for them costs nothing.
  */
 enum class HealthSection(val label: String) {
     Oil("Oil"),
     Clutch("Clutch"),
     Codes("Codes"),
+    History("History"),
 }
 
 /**
- * Oil life, clutch wear and fault codes, behind one switch.
+ * Oil life, clutch wear, fault codes and past warnings, behind one switch.
  *
- * A segmented row rather than a scrolling stack of all three. Stacked, the clutch section
+ * A segmented row rather than a scrolling stack of them. Stacked, the clutch section
  * began some nine hundred pixels below the top of the page and the codes below that, which
  * made the tab that is supposed to answer "is the car alright" a thing you had to scroll to
  * read. Each section keeps its own body exactly as it was written - only the page header and
@@ -89,6 +90,7 @@ fun HealthScreen(
             HealthSection.Oil -> OilSection(body)
             HealthSection.Clutch -> ClutchSection(body)
             HealthSection.Codes -> CodesSection(body)
+            HealthSection.History -> HistorySection(body)
         }
     }
 }

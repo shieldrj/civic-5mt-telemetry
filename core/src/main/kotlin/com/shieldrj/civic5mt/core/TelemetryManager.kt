@@ -298,8 +298,7 @@ class TelemetryManager(
             fuelTrims.noteIssue(engineHealth.activeIssue, raw.rpm, raw.speedKmh)
         }
 
-        val health = evaluateHealthStatus(
-            rpm = raw.rpm,
+        val warnings = activeWarnings(
             coolantF = coolantF,
             isClutchSlipping = clutchLive.isSlipping,
             clutchLive = clutchLive,
@@ -307,6 +306,7 @@ class TelemetryManager(
             oilProfile = oilProfile,
             gear = gear.currentGear,
         )
+        val health = warnings.firstOrNull() ?: quietStatus(raw.rpm, coolantF)
 
         val metrics = LiveMetrics(
             rpm = raw.rpm,
@@ -319,6 +319,7 @@ class TelemetryManager(
             throttlePosPercent = raw.throttlePos,
             shortTermFuelTrim = raw.stft,
             longTermFuelTrim = raw.ltft,
+            fuelTrimSampledAtMillis = raw.fuelTrimSampledAtMillis,
             timingAdvanceDeg = raw.timingAdvance,
             equivalenceRatio = raw.lambda,
             batteryVoltage = raw.batteryVoltage?.let { roundTo(it, 2) },
@@ -370,6 +371,7 @@ class TelemetryManager(
             shiftLightStage = gear.shiftLightStage,
             clutchStatus = clutchLive,
             healthStatus = health,
+            warnings = warnings,
             timestamp = now,
         )
 
@@ -383,94 +385,101 @@ class TelemetryManager(
     }
 
     /**
-     * The one line at the top of the Drive screen.
+     * Everything wrong right now, most urgent first. The first is the line at the top of the
+     * Drive screen; all of them go to the warning log.
      *
      * Reads the charging verdict [charging] has already reached rather than judging the
      * voltage here. The rule this replaced was `< 12.8V while running`, which on a car with
      * Honda's Electrical Power Management describes an ordinary cruise - the ECM backs the
      * alternator off into the twelves on purpose. See [ChargingRules].
      */
-    private fun evaluateHealthStatus(
-        rpm: Double,
+    private fun activeWarnings(
         coolantF: Int,
         isClutchSlipping: Boolean,
         clutchLive: ClutchLiveStatus,
         clutchProfile: ClutchProfile,
         oilProfile: OilLifeProfile,
         gear: GearSelection,
-    ): VehicleHealthStatus {
+    ): List<VehicleHealthStatus> {
         val chargingStatus = chargingHealthStatus(charging.verdict, charging.volts, charging.peakVolts)
         val dtcStatus = dtcHealthStatus(dtcReport)
-        val engineIssueStatus = engineIssueHealthStatus(engineHealth.activeIssue)
 
-        if (coolantF >= 225) {
-            return VehicleHealthStatus(
-                level = HealthLevel.CRITICAL,
-                summary = "ENGINE OVERHEATING · $coolantF°F",
-                detail = "Coolant temperature critical. Pull over safely.",
-            )
-        }
-        // Above the coolant advisory, not below it as the old voltage rules were. A charging
-        // system that has actually failed outranks a coolant reading ten degrees warm, and
-        // burying it under one meant the more urgent banner was the one that never showed.
-        if (chargingStatus?.level == HealthLevel.CRITICAL) return chargingStatus
-        if (dtcStatus?.level == HealthLevel.CRITICAL) return dtcStatus
-        if (coolantF >= 215) {
-            return VehicleHealthStatus(
-                level = HealthLevel.ADVISORY,
-                summary = "COOLANT TEMP HIGH · $coolantF°F",
-                detail = "Coolant temperature elevated above normal operating range (175–205°F).",
-            )
-        }
-        if (chargingStatus != null) return chargingStatus
-        if (dtcStatus != null) return dtcStatus
-        if (clutchLive.isMacroSlip) {
-            // The gear the slip was measured against, not [gear]. Under real slip the ratio
-            // no longer matches anything, so the calculator's answer here is "CLUTCH" -
-            // which is the one thing the banner must not say while reporting a slip.
-            val slipGear = clutchLive.attributedGear?.toString() ?: gear.toString()
-            return VehicleHealthStatus(
-                level = HealthLevel.ADVISORY,
-                summary = "CLUTCH SLIP DETECTED · Gear $slipGear (+${clutchLive.slipRpm.toInt()} RPM)",
-                detail = "Engine RPM flaring under throttle without matching vehicle acceleration.",
-            )
-        }
-        if (isClutchSlipping) {
-            return VehicleHealthStatus(
+        val overheating = VehicleHealthStatus(
+            level = HealthLevel.CRITICAL,
+            summary = "ENGINE OVERHEATING · $coolantF°F",
+            detail = "Coolant temperature critical. Pull over safely.",
+        ).takeIf { coolantF >= 225 }
+
+        val hot = VehicleHealthStatus(
+            level = HealthLevel.ADVISORY,
+            summary = "COOLANT TEMP HIGH · $coolantF°F",
+            detail = "Coolant temperature elevated above normal operating range (175–205°F).",
+        ).takeIf { coolantF in 215 until 225 }
+
+        val slip = when {
+            clutchLive.isMacroSlip -> {
+                // The gear the slip was measured against, not [gear]. Under real slip the ratio
+                // no longer matches anything, so the calculator's answer here is "CLUTCH" -
+                // which is the one thing the banner must not say while reporting a slip.
+                val slipGear = clutchLive.attributedGear?.toString() ?: gear.toString()
+                VehicleHealthStatus(
+                    level = HealthLevel.ADVISORY,
+                    summary = "CLUTCH SLIP DETECTED · Gear $slipGear (+${clutchLive.slipRpm.toInt()} RPM)",
+                    detail = "Engine RPM flaring under throttle without matching vehicle acceleration.",
+                )
+            }
+            isClutchSlipping -> VehicleHealthStatus(
                 level = HealthLevel.ADVISORY,
                 summary = "CLUTCH SLIP DETECTED",
                 detail = "Engine RPM rising without proportional vehicle speed gain in gear.",
             )
+            else -> null
         }
-        if (clutchProfile.conditionGrade == ClutchConditionGrade.CRITICAL) {
-            return VehicleHealthStatus(
-                level = HealthLevel.ADVISORY,
-                summary = "CLUTCH SERVICE DUE · ${clutchProfile.clutchHealthPercent.toInt()}%",
-                detail = "Clutch holding capacity severely degraded. Inspection recommended.",
-            )
-        }
-        if (engineIssueStatus != null) return engineIssueStatus
-        if (oilProfile.oilLifePercent <= EngineHealthRules.OIL_SERVICE_DUE_PERCENT) {
-            return VehicleHealthStatus(
-                level = HealthLevel.ADVISORY,
-                summary = "OIL CHANGE DUE · ${oilProfile.oilLifePercent.toInt()}%",
-                detail = "Engine oil life is down to ${oilProfile.oilLifePercent.toInt()}% " +
-                    "(${oilProfile.estimatedMilesRemaining} mi left). Change with 0W-20 full synthetic.",
-            )
-        }
+
+        val clutchDue = VehicleHealthStatus(
+            level = HealthLevel.ADVISORY,
+            summary = "CLUTCH SERVICE DUE · ${clutchProfile.clutchHealthPercent.toInt()}%",
+            detail = "Clutch holding capacity severely degraded. Inspection recommended.",
+        ).takeIf { clutchProfile.conditionGrade == ClutchConditionGrade.CRITICAL }
+
+        val oilDue = VehicleHealthStatus(
+            level = HealthLevel.ADVISORY,
+            summary = "OIL CHANGE DUE · ${oilProfile.oilLifePercent.toInt()}%",
+            detail = "Engine oil life is down to ${oilProfile.oilLifePercent.toInt()}% " +
+                "(${oilProfile.estimatedMilesRemaining} mi left). Change with 0W-20 full synthetic.",
+        ).takeIf { oilProfile.oilLifePercent <= EngineHealthRules.OIL_SERVICE_DUE_PERCENT }
+
+        // Critical charging and code faults sit above the coolant advisory, not below it as the
+        // old voltage rules were. A charging system that has actually failed outranks a coolant
+        // reading ten degrees warm, and burying it under one meant the more urgent banner was
+        // the one that never showed.
+        return listOfNotNull(
+            overheating,
+            chargingStatus?.takeIf { it.level == HealthLevel.CRITICAL },
+            dtcStatus?.takeIf { it.level == HealthLevel.CRITICAL },
+            hot,
+            chargingStatus?.takeIf { it.level != HealthLevel.CRITICAL },
+            dtcStatus?.takeIf { it.level != HealthLevel.CRITICAL },
+            slip,
+            clutchDue,
+        ) + engineHealth.activeIssues.mapNotNull(::engineIssueHealthStatus) + listOfNotNull(oilDue)
+    }
+
+    /** What the line says when nothing is wrong. */
+    private fun quietStatus(rpm: Double, coolantF: Int): VehicleHealthStatus =
         if (rpm >= CivicSpecs.ENGINE_RUNNING_RPM && coolantF in 33..159) {
-            return VehicleHealthStatus(
+            VehicleHealthStatus(
                 level = HealthLevel.OK,
                 summary = "WARMING UP · $coolantF°F",
                 detail = "Engine warming up to operating temperature (175–205°F).",
             )
+        } else {
+            VehicleHealthStatus(
+                level = HealthLevel.OK,
+                summary = "ALL SYSTEMS OK",
+                detail = "Engine temperature, clutch transmission and charging are nominal.",
+            )
         }
-        return VehicleHealthStatus(
-            level = HealthLevel.OK,
-            summary = "ALL SYSTEMS OK",
-            detail = "Engine temperature, clutch transmission and charging are nominal.",
-        )
-    }
 
     private fun updateTrip(
         dtSec: Double,

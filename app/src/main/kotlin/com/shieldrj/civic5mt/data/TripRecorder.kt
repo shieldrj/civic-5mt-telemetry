@@ -1,8 +1,11 @@
 package com.shieldrj.civic5mt.data
 
 import android.util.Log
+import com.shieldrj.civic5mt.core.CivicSpecs
 import com.shieldrj.civic5mt.core.LiveMetrics
 import com.shieldrj.civic5mt.core.TripAnalytics
+import com.shieldrj.civic5mt.core.WarningEvent
+import com.shieldrj.civic5mt.core.WarningTracker
 
 /**
  * Writes a drive to the database as it happens.
@@ -25,6 +28,14 @@ class TripRecorder(private val dao: TripDao) {
     private var lastSampleAt: Long = 0
     private var lastTripWriteAt: Long = 0
 
+    private val warnings = WarningTracker()
+
+    /** When the engine was first seen running, starting over after any gap. */
+    private var runningSince: Long? = null
+    private var lastRunningAt: Long = 0
+    private var lastSlowAt: Long = 0
+    private var lastTrimStamp: Long? = null
+
     val isRecording: Boolean get() = tripId != null
 
     suspend fun start(startedAt: Long, simulated: Boolean) {
@@ -35,6 +46,9 @@ class TripRecorder(private val dao: TripDao) {
         }.onFailure { Log.e(TAG, "Could not open a trip row", it) }.getOrNull()
         lastSampleAt = 0
         lastTripWriteAt = startedAt
+        runningSince = null
+        lastSlowAt = 0
+        lastTrimStamp = null
     }
 
     /**
@@ -48,17 +62,23 @@ class TripRecorder(private val dao: TripDao) {
 
         if (now - lastSampleAt >= SAMPLE_INTERVAL_MS) {
             lastSampleAt = now
-            pendingSamples += TripSampleEntity(
-                tripId = id,
-                at = now,
-                speedMph = metrics.speedMph,
-                rpm = metrics.rpm,
-                mpg = metrics.instantMpg,
-                coolantC = metrics.coolantTempC,
-                throttlePct = metrics.throttlePosPercent,
-                lambda = metrics.equivalenceRatio,
+            pendingSamples += withDiagnostics(
+                TripSampleEntity(
+                    tripId = id,
+                    at = now,
+                    speedMph = metrics.speedMph,
+                    rpm = metrics.rpm,
+                    mpg = metrics.instantMpg,
+                    coolantC = metrics.coolantTempC,
+                    throttlePct = metrics.throttlePosPercent,
+                    lambda = metrics.equivalenceRatio,
+                ),
+                metrics,
             )
         }
+
+        // The bench invents faults to show the screens working. They are not this car's.
+        if (!simulated) save(warnings.observe(now, metrics))
 
         if (pendingSamples.size >= SAMPLE_BATCH) flushSamples()
 
@@ -80,6 +100,9 @@ class TripRecorder(private val dao: TripDao) {
         tripId = null
 
         flushSamples()
+        // Kept even when the drive below is dropped as too short: a car that will not charge
+        // in the driveway is exactly the warning worth having.
+        save(warnings.finish())
         writeTotals(id, trip, endedAt = endedAt)
 
         if (trip.distanceMiles < MIN_TRIP_MILES) {
@@ -111,6 +134,48 @@ class TripRecorder(private val dao: TripDao) {
         }.onFailure { Log.w(TAG, "Could not update trip totals", it) }
     }
 
+    /**
+     * Adds the readings a diagnosis needs, once the car has really given them.
+     *
+     * Several start out as plausible constants and stay that way until their turn in the slow
+     * poll comes round, after every connection and reconnection. Waiting for ten seconds of a
+     * running engine is what keeps those constants out of the record.
+     */
+    private fun withDiagnostics(sample: TripSampleEntity, m: LiveMetrics): TripSampleEntity {
+        if (m.rpm < CivicSpecs.ENGINE_RUNNING_RPM) {
+            runningSince = null
+            return sample
+        }
+        if (sample.at - lastRunningAt > RUNNING_GAP_MS) runningSince = null
+        lastRunningAt = sample.at
+        val since = runningSince ?: sample.at.also { runningSince = it }
+        if (sample.at - since < SETTLE_MS) return sample
+
+        val freshTrims = m.fuelTrimSampledAtMillis != null && m.fuelTrimSampledAtMillis != lastTrimStamp
+        lastTrimStamp = m.fuelTrimSampledAtMillis
+        val slow = sample.at - lastSlowAt >= SLOW_INTERVAL_MS
+        if (slow) lastSlowAt = sample.at
+
+        return sample.copy(
+            mafGps = m.mafGramsPerSec,
+            loadPct = m.engineLoadPercent,
+            stft = if (freshTrims) m.shortTermFuelTrim else null,
+            ltft = if (freshTrims) m.longTermFuelTrim else null,
+            fuelStatus = m.fuelSystemStatus,
+            volts = if (slow) m.batteryVoltage else null,
+            timingDeg = if (slow) m.timingAdvanceDeg else null,
+            outsideC = if (slow) m.outsideAirTempC else null,
+            fuelLevelPct = if (slow) m.fuelLevelPercent else null,
+            postCatVolts = if (slow) m.o2Sensor2Voltage else null,
+        )
+    }
+
+    private suspend fun save(events: List<WarningEvent>) {
+        if (events.isEmpty()) return
+        runCatching { dao.saveWarnings(events.map(::WarningEntity)) }
+            .onFailure { Log.w(TAG, "Could not save ${events.size} warnings", it) }
+    }
+
     private suspend fun flushSamples() {
         if (pendingSamples.isEmpty()) return
         val batch = pendingSamples.toList()
@@ -123,6 +188,9 @@ class TripRecorder(private val dao: TripDao) {
         const val TAG = "TripRecorder"
         const val SAMPLE_INTERVAL_MS = 1000L
         const val SAMPLE_BATCH = 30
+        const val SETTLE_MS = 10_000L
+        const val RUNNING_GAP_MS = 5_000L
+        const val SLOW_INTERVAL_MS = 10_000L
         const val TRIP_WRITE_INTERVAL_MS = 15_000L
 
         /** Below this a "drive" is a connection that went nowhere. */

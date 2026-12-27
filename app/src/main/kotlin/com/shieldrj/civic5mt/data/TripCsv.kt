@@ -71,6 +71,16 @@ object TripCsv {
                 "throttle_pct" to num(s.throttlePct, 1),
                 // Empty on a car with no wideband PID, all the way out to the file.
                 "lambda" to s.lambda?.let { num(it, 3) },
+                "maf_gps" to s.mafGps?.let { num(it, 2) },
+                "load_pct" to s.loadPct?.let { num(it, 1) },
+                "stft_pct" to s.stft?.let { num(it, 1) },
+                "ltft_pct" to s.ltft?.let { num(it, 1) },
+                "fuel_status" to s.fuelStatus?.toString(),
+                "volts" to s.volts?.let { num(it, 2) },
+                "timing_deg" to s.timingDeg?.let { num(it, 1) },
+                "outside_f" to s.outsideC?.let { num(it * 9 / 5 + 32, 1) },
+                "fuel_level_pct" to s.fuelLevelPct?.let { num(it, 1) },
+                "post_cat_volts" to s.postCatVolts?.let { num(it, 3) },
             )
         }
         return Csv.document(SAMPLE_COLUMNS, rows)
@@ -84,6 +94,7 @@ object TripCsv {
 
     val SAMPLE_COLUMNS = listOf(
         "trip_id", "at", "at_epoch_ms", "speed_mph", "rpm", "mpg", "coolant_f",
-        "throttle_pct", "lambda",
+        "throttle_pct", "lambda", "maf_gps", "load_pct", "stft_pct", "ltft_pct", "fuel_status",
+        "volts", "timing_deg", "outside_f", "fuel_level_pct", "post_cat_volts",
     )
 }

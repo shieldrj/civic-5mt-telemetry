@@ -36,6 +36,7 @@ object BackupManager {
 
     private const val FILE_NAME = "civic5mt-backup.json"
     private const val KEY_TRIPS = "trips"
+    private const val KEY_WARNINGS = "warnings"
 
     /**
      * Where the work runs, and deliberately not the caller's scope.
@@ -124,7 +125,11 @@ object BackupManager {
         json: JSONObject,
     ): String? {
         val restored = restoreRecords(context, json).toMutableList()
-        val trips = TripArchive(TripDatabase.get(context).tripDao(), folder)
+        val dao = TripDatabase.get(context).tripDao()
+        val warnings = dao.addMissingWarnings(TripArchive.parseWarnings(json.optJSONArray(KEY_WARNINGS)))
+            .count { it != -1L }
+        if (warnings > 0) restored += "$warnings warnings"
+        val trips = TripArchive(dao, folder)
             .restore(TripArchive.parseTrips(json.optJSONArray(KEY_TRIPS)))
         if (trips.trips > 0) restored += "${trips.trips} drives"
         if (restored.isEmpty()) return null
@@ -139,12 +144,20 @@ object BackupManager {
         // Built in full before the file is opened, because opening it empties it.
         val document = snapshotRecords(context)
             .put(KEY_TRIPS, TripArchive.tripsToJson(dao.getAllTrips()))
+            .put(KEY_WARNINGS, TripArchive.warningsToJson(dao.getAllWarnings()))
             .toString()
             .toByteArray(Charsets.UTF_8)
         val recordsSaved = folder.write(FILE_NAME) { it.write(document) }
 
         val traces = TripArchive(dao, folder).writeTraces(loadTraceLedger(context))
         saveTraceLedger(context, traces.ledger)
+
+        // A readable copy, not a record: everything in it is in the files above, so failing to
+        // write it does not make the backup incomplete.
+        runCatching {
+            val report = CarReport.build(context).toByteArray(Charsets.UTF_8)
+            folder.write(CarReport.FILE_NAME) { it.write(report) }
+        }
 
         val complete = recordsSaved && traces.complete
         if (complete) markBackedUp(context, System.currentTimeMillis())
@@ -183,7 +196,11 @@ private class SafFolder(context: Context, private val treeUri: Uri) : BackupFold
                 treeUri,
                 DocumentsContract.getTreeDocumentId(treeUri),
             ),
-            if (name.endsWith(".gz")) "application/gzip" else "application/json",
+            when {
+                name.endsWith(".gz") -> "application/gzip"
+                name.endsWith(".txt") -> "text/plain"
+                else -> "application/json"
+            },
             name,
         )
     }.getOrNull()

@@ -107,7 +107,7 @@ class TripArchive(private val dao: TripDao, private val folder: BackupFolder) {
     }
 
     private fun countRows(name: String): Int =
-        folder.read(name)?.use { raw -> readableLines(raw).count { it != TRACE_HEADER } } ?: 0
+        folder.read(name)?.use { raw -> readableLines(raw).count { !it.startsWith(HEADER_START) } } ?: 0
 
     private fun readableLines(raw: InputStream): Sequence<String> = sequence {
         val reader = runCatching { GZIPInputStream(raw).bufferedReader() }.getOrNull()
@@ -117,8 +117,15 @@ class TripArchive(private val dao: TripDao, private val folder: BackupFolder) {
 
     companion object {
         private const val INSERT_BATCH = 500
+        private const val HEADER_START = "trip_started_ms"
         internal const val TRACE_HEADER =
-            "trip_started_ms,at_ms,speed_mph,rpm,mpg,coolant_c,throttle_pct,lambda"
+            "trip_started_ms,at_ms,speed_mph,rpm,mpg,coolant_c,throttle_pct,lambda," +
+                "maf_gps,load_pct,stft,ltft,fuel_status,volts,timing_deg,outside_c," +
+                "fuel_level_pct,post_cat_volts"
+
+        /** Months written before 2026-12-27 stop at lambda, and must still restore. */
+        private const val ORIGINAL_COLUMNS = 8
+        private const val ALL_COLUMNS = 18
 
         /** UTC, so a file name does not depend on where the phone was when it was written. */
         internal fun monthOf(millis: Long): String =
@@ -131,12 +138,16 @@ class TripArchive(private val dao: TripDao, private val folder: BackupFolder) {
             tripStartedAt, s.at, s.speedMph, s.rpm, s.mpg, s.coolantC, s.throttlePct,
             // Empty rather than zero: this car may have no reading, and zero is a reading.
             s.lambda ?: "",
+            s.mafGps ?: "", s.loadPct ?: "", s.stft ?: "", s.ltft ?: "", s.fuelStatus ?: "",
+            s.volts ?: "", s.timingDeg ?: "", s.outsideC ?: "", s.fuelLevelPct ?: "",
+            s.postCatVolts ?: "",
         ).joinToString(",")
 
         /** Null for the header, a malformed line, or a drive that is not being restored. */
         internal fun parseSampleLine(line: String, tripIds: Map<Long, Long>): TripSampleEntity? {
             val f = line.split(',')
-            if (f.size != 8) return null
+            if (f.size != ORIGINAL_COLUMNS && f.size != ALL_COLUMNS) return null
+            fun extra(i: Int): Double? = f.getOrNull(i)?.toDoubleOrNull()
             return TripSampleEntity(
                 tripId = f[0].toLongOrNull()?.let(tripIds::get) ?: return null,
                 at = f[1].toLongOrNull() ?: return null,
@@ -146,6 +157,10 @@ class TripArchive(private val dao: TripDao, private val folder: BackupFolder) {
                 coolantC = f[5].toDoubleOrNull() ?: return null,
                 throttlePct = f[6].toDoubleOrNull() ?: return null,
                 lambda = f[7].toDoubleOrNull(),
+                mafGps = extra(8), loadPct = extra(9), stft = extra(10), ltft = extra(11),
+                fuelStatus = f.getOrNull(12)?.toIntOrNull(), volts = extra(13),
+                timingDeg = extra(14), outsideC = extra(15), fuelLevelPct = extra(16),
+                postCatVolts = extra(17),
             )
         }
 
@@ -165,6 +180,51 @@ class TripArchive(private val dao: TripDao, private val folder: BackupFolder) {
                         .put("maxRpm", t.maxRpm)
                         .put("ecoScore", t.ecoScore)
                         .put("simulated", t.simulated)
+                )
+            }
+        }
+
+        fun warningsToJson(warnings: List<WarningEntity>): JSONArray = JSONArray().also { array ->
+            warnings.forEach { w ->
+                array.put(
+                    JSONObject()
+                        .put("kind", w.kind)
+                        .put("startedAt", w.startedAt)
+                        .put("lastSeenAt", w.lastSeenAt)
+                        .put("critical", w.critical)
+                        .put("summary", w.summary)
+                        .put("detail", w.detail ?: JSONObject.NULL)
+                        .put("rpm", w.rpm)
+                        .put("speedMph", w.speedMph)
+                        .put("coolantF", w.coolantF)
+                        .put("loadPct", w.loadPct ?: JSONObject.NULL)
+                        .put("stft", w.stft ?: JSONObject.NULL)
+                        .put("ltft", w.ltft ?: JSONObject.NULL)
+                        .put("volts", w.volts ?: JSONObject.NULL)
+                )
+            }
+        }
+
+        fun parseWarnings(array: JSONArray?): List<WarningEntity> {
+            if (array == null) return emptyList()
+            fun JSONObject.number(key: String): Double? = if (isNull(key)) null else optDouble(key)
+            return (0 until array.length()).mapNotNull { i ->
+                val j = array.optJSONObject(i) ?: return@mapNotNull null
+                val startedAt = j.optLong("startedAt").takeIf { it > 0 } ?: return@mapNotNull null
+                WarningEntity(
+                    kind = j.optString("kind").ifEmpty { return@mapNotNull null },
+                    startedAt = startedAt,
+                    lastSeenAt = j.optLong("lastSeenAt", startedAt),
+                    critical = j.optBoolean("critical"),
+                    summary = j.optString("summary"),
+                    detail = if (j.isNull("detail")) null else j.optString("detail"),
+                    rpm = j.optInt("rpm"),
+                    speedMph = j.optInt("speedMph"),
+                    coolantF = j.optInt("coolantF"),
+                    loadPct = j.number("loadPct")?.toInt(),
+                    stft = j.number("stft"),
+                    ltft = j.number("ltft"),
+                    volts = j.number("volts"),
                 )
             }
         }

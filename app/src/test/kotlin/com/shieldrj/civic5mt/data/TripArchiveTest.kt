@@ -1,7 +1,5 @@
 package com.shieldrj.civic5mt.data
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.junit.jupiter.api.DisplayName
@@ -39,30 +37,7 @@ class TripArchiveTest {
         }
     }
 
-    private class MemoryDao(private var nextId: Long = 1) : TripDao {
-        val trips = mutableListOf<TripEntity>()
-        val samples = mutableListOf<TripSampleEntity>()
-
-        override suspend fun insertTrip(trip: TripEntity): Long =
-            nextId++.also { trips += trip.copy(id = it) }
-        override suspend fun insertSamples(samples: List<TripSampleEntity>) {
-            this.samples += samples
-        }
-        override suspend fun getSamples(tripId: Long) = samples.filter { it.tripId == tripId }
-        override suspend fun countSamples(tripId: Long) = samples.count { it.tripId == tripId }
-        override suspend fun getAllTrips() = trips.sortedBy { it.startedAt }
-        override suspend fun getAllSamples() = samples.toList()
-        override suspend fun getTrip(id: Long) = trips.find { it.id == id }
-        override suspend fun updateTrip(trip: TripEntity) = error("not used")
-        override suspend fun deleteTrip(id: Long) = error("not used")
-        override suspend fun deleteSamples(tripId: Long) = error("not used")
-        override suspend fun pruneEmptyTrips() = error("not used")
-        override fun observeRecentTrips(limit: Int): Flow<List<TripEntity>> = emptyFlow()
-        override fun observeRealTripCount(): Flow<Int> = emptyFlow()
-        override fun observeLastFinishedTrip(): Flow<TripEntity?> = emptyFlow()
-    }
-
-    private suspend fun MemoryDao.drive(startedAt: Long, seconds: Int, ended: Boolean = true): Long {
+    private suspend fun MemoryTripDao.drive(startedAt: Long, seconds: Int, ended: Boolean = true): Long {
         val id = insertTrip(
             TripEntity(
                 startedAt = startedAt,
@@ -78,6 +53,9 @@ class TripArchiveTest {
                     tripId = id, at = startedAt + it * 1000L, speedMph = 30.0 + it / 7.0,
                     rpm = 2100.25, mpg = 41.2, coolantC = 88.0, throttlePct = 17.6,
                     lambda = if (it % 2 == 0) 0.998 else null,
+                    mafGps = 21.5, loadPct = 63.1, stft = if (it % 5 == 0) -1.6 else null,
+                    ltft = if (it % 5 == 0) 7.8 else null, fuelStatus = 2,
+                    volts = if (it % 10 == 0) 14.21 else null, postCatVolts = 0.705,
                 )
             }
         )
@@ -85,7 +63,7 @@ class TripArchiveTest {
     }
 
     /** What a drive holds, without the ids, which are the phone's own business. */
-    private suspend fun MemoryDao.contents() = getAllTrips().map { trip ->
+    private suspend fun MemoryTripDao.contents() = getAllTrips().map { trip ->
         trip.copy(id = 0) to getSamples(trip.id).map { it.copy(id = 0, tripId = 0) }
     }
 
@@ -95,7 +73,7 @@ class TripArchiveTest {
     @Test
     @DisplayName("every drive and every reading comes back on a new phone, under new ids")
     fun roundTrip() = runBlocking {
-        val old = MemoryDao().apply {
+        val old = MemoryTripDao().apply {
             drive(september, 1201)
             drive(september + 40_000_000, 30, ended = false)
             drive(october, 700)
@@ -105,7 +83,7 @@ class TripArchiveTest {
         assertTrue(written.complete)
         assertEquals(mapOf("2026-09" to 1231, "2026-10" to 700), written.ledger)
 
-        val new = MemoryDao(nextId = 900)
+        val new = MemoryTripDao(nextId = 900)
         val result = TripArchive(new, folder).restore(throughJson(old.getAllTrips()))
 
         assertEquals(TripArchive.RestoreResult(trips = 3, samples = 1931), result)
@@ -115,7 +93,7 @@ class TripArchiveTest {
     @Test
     @DisplayName("restoring twice, or onto the phone it came from, adds nothing")
     fun restoreIsIdempotent() = runBlocking {
-        val dao = MemoryDao().apply { drive(september, 20) }
+        val dao = MemoryTripDao().apply { drive(september, 20) }
         val folder = MemoryFolder()
         TripArchive(dao, folder).writeTraces(emptyMap())
         val before = dao.contents()
@@ -126,7 +104,7 @@ class TripArchiveTest {
     @Test
     @DisplayName("only the month that gained readings is written again")
     fun unchangedMonthsAreLeftAlone() = runBlocking {
-        val dao = MemoryDao().apply { drive(september, 20); drive(october, 20) }
+        val dao = MemoryTripDao().apply { drive(september, 20); drive(october, 20) }
         val folder = MemoryFolder()
         val first = TripArchive(dao, folder).writeTraces(emptyMap())
         folder.writes.clear()
@@ -139,7 +117,7 @@ class TripArchiveTest {
     @Test
     @DisplayName("a month deleted from the folder is written again")
     fun missingFileIsReplaced() = runBlocking {
-        val dao = MemoryDao().apply { drive(september, 20) }
+        val dao = MemoryTripDao().apply { drive(september, 20) }
         val folder = MemoryFolder()
         val first = TripArchive(dao, folder).writeTraces(emptyMap())
         folder.files.clear()
@@ -151,10 +129,10 @@ class TripArchiveTest {
     @DisplayName("another phone's longer trace is not replaced by a shorter one")
     fun longerForeignTraceIsKept() = runBlocking {
         val folder = MemoryFolder()
-        TripArchive(MemoryDao().apply { drive(september, 500) }, folder).writeTraces(emptyMap())
+        TripArchive(MemoryTripDao().apply { drive(september, 500) }, folder).writeTraces(emptyMap())
         val original = folder.files.values.single()
 
-        val newer = MemoryDao().apply { drive(september + 5_000_000, 10) }
+        val newer = MemoryTripDao().apply { drive(september + 5_000_000, 10) }
         TripArchive(newer, folder).writeTraces(emptyMap())
         assertTrue(original.contentEquals(folder.files.values.single()))
     }
@@ -162,13 +140,13 @@ class TripArchiveTest {
     @Test
     @DisplayName("a file cut off halfway gives back the readings before the cut")
     fun damagedFile() = runBlocking {
-        val old = MemoryDao().apply { drive(september, 5000) }
+        val old = MemoryTripDao().apply { drive(september, 5000) }
         val folder = MemoryFolder()
         TripArchive(old, folder).writeTraces(emptyMap())
         val name = folder.files.keys.single()
         folder.files[name] = folder.files.getValue(name).let { it.copyOf(it.size / 2) }
 
-        val new = MemoryDao()
+        val new = MemoryTripDao()
         val result = TripArchive(new, folder).restore(throughJson(old.getAllTrips()))
         assertEquals(1, result.trips)
         assertTrue(result.samples in 1 until 5000, "recovered ${result.samples}")
@@ -179,7 +157,7 @@ class TripArchiveTest {
     @DisplayName("a folder that cannot be read is a failed backup, not an empty one")
     fun unreadableFolder() = runBlocking {
         val folder = MemoryFolder().apply { readable = false }
-        val result = TripArchive(MemoryDao().apply { drive(september, 5) }, folder).writeTraces(emptyMap())
+        val result = TripArchive(MemoryTripDao().apply { drive(september, 5) }, folder).writeTraces(emptyMap())
         assertFalse(result.complete)
         assertTrue(folder.writes.isEmpty())
     }
@@ -187,4 +165,42 @@ class TripArchiveTest {
     @Test
     @DisplayName("a backup from before trips were included restores no drives and does not fail")
     fun olderBackup() = assertEquals(emptyList(), TripArchive.parseTrips(null))
+
+    @Test
+    @DisplayName("a month written before the diagnostic readings were added still restores")
+    fun olderTraceFormat() = runBlocking {
+        val trip = TripEntity(startedAt = september, endedAt = september + 2000, distanceMiles = 1.0)
+        val folder = MemoryFolder()
+        folder.write(TripArchive.traceFileName("2026-09")) { out ->
+            java.util.zip.GZIPOutputStream(out).bufferedWriter().use {
+                it.write("trip_started_ms,at_ms,speed_mph,rpm,mpg,coolant_c,throttle_pct,lambda\n")
+                it.write("$september,${september + 1000},61.5,2600.0,38.2,86.0,22.4,0.997\n")
+                it.write("$september,${september + 2000},61.0,2590.0,38.0,86.0,22.0,\n")
+            }
+        }
+        val dao = MemoryTripDao()
+        assertEquals(TripArchive.RestoreResult(1, 2), TripArchive(dao, folder).restore(listOf(trip)))
+        assertEquals(listOf(0.997, null), dao.samples.map { it.lambda })
+        assertTrue(dao.samples.all { it.mafGps == null && it.stft == null })
+    }
+
+    @Test
+    @DisplayName("warnings survive a round-trip, and one already here is left alone")
+    fun warningsRoundTrip() = runBlocking {
+        val lean = WarningEntity(
+            kind = "LEAN FUEL MIXTURE", startedAt = october, lastSeenAt = october + 150_000,
+            critical = false, summary = "LEAN FUEL MIXTURE \u00b7 +16%", detail = "why", rpm = 3010,
+            speedMph = 62, coolantF = 190, loadPct = 78, stft = 3.9, ltft = 12.5, volts = 14.1,
+        )
+        val early = lean.copy(kind = "FAULT CODE", detail = null, loadPct = null, stft = null, ltft = null, volts = null)
+        val back = TripArchive.parseWarnings(
+            JSONArray(TripArchive.warningsToJson(listOf(lean, early)).toString()),
+        )
+        assertEquals(listOf(lean, early), back)
+
+        val dao = MemoryTripDao()
+        dao.saveWarnings(listOf(lean.copy(lastSeenAt = october + 200_000)))
+        assertEquals(1, dao.addMissingWarnings(back).count { it != -1L })
+        assertEquals(october + 200_000, dao.warnings.getValue(lean.kind to october).lastSeenAt)
+    }
 }
