@@ -48,6 +48,11 @@
     <!-- For oil-life-due, a new DTC, and unusual voltage. Runtime-requested on Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Held only by apps signed with this app's key: the My Day card, which shows the tank's range. -->
+    <permission
+        android:name="${applicationId}.permission.READ_TANK"
+        android:protectionLevel="signature" />
+
     <uses-feature
         android:name="android.hardware.bluetooth"
         android:required="true" />
@@ -113,6 +118,14 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/tank_widget_info" />
         </receiver>
+
+        <!-- The tank's range for the My Day card. Read only; see TankProvider. -->
+        <provider
+            android:name=".widget.TankProvider"
+            android:authorities="${applicationId}.tank"
+            android:exported="true"
+            android:readPermission="${applicationId}.permission.READ_TANK"
+            android:writePermission="${applicationId}.permission.READ_TANK" />
 
         <!-- Hands the car history file to the app picked in the share sheet, and nothing else. -->
         <provider
