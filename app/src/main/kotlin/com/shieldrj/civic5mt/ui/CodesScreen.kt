@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shieldrj.civic5mt.core.ConnectionStatus
 import com.shieldrj.civic5mt.core.DtcSeverity
+import com.shieldrj.civic5mt.core.EcuSoftware
+import com.shieldrj.civic5mt.core.EcuSoftwareId
 import com.shieldrj.civic5mt.core.EngineCondition
 import com.shieldrj.civic5mt.core.FuelTrimHistory
 import com.shieldrj.civic5mt.core.FuelTrimRules
@@ -228,6 +231,9 @@ fun CodesSection(modifier: Modifier = Modifier) {
             }
         }
 
+        Spacer(Modifier.height(16.dp))
+        SoftwareCard(report?.software)
+
         if (connected && !scanning) {
             Spacer(Modifier.height(24.dp))
             Hairline()
@@ -297,7 +303,7 @@ private fun FuelMixtureCard(history: FuelTrimHistory, pumpFuelFactor: Double?) {
 
         Spacer(Modifier.height(14.dp))
         Text(
-            text = "Extra fuel the computer adds, last ${FuelTrimRules.RECENT_DRIVES} drives",
+            text = "Extra fuel the computer adds, recent drives",
             color = CivicColors.Ink3,
             fontSize = 12.sp,
         )
@@ -313,7 +319,7 @@ private fun FuelMixtureCard(history: FuelTrimHistory, pumpFuelFactor: Double?) {
                     text = if (tally.count >= FuelTrimRules.MIN_READINGS) {
                         String.format(java.util.Locale.US, "%+.0f%%", tally.average)
                     } else {
-                        "Not enough yet"
+                        "${tally.count} of ${FuelTrimRules.MIN_READINGS} readings"
                     },
                     color = if (tally.count >= FuelTrimRules.MIN_READINGS) {
                         CivicColors.Ink
@@ -338,6 +344,58 @@ private fun FuelMixtureCard(history: FuelTrimHistory, pumpFuelFactor: Double?) {
                 fontSize = 12.sp,
             )
         }
+    }
+}
+
+/** Which program the engine computer runs. Shown parked, from the last scan that got an answer. */
+@Composable
+private fun SoftwareCard(software: EcuSoftwareId?) {
+    PanelCard {
+        Text(
+            text = "ENGINE COMPUTER SOFTWARE",
+            color = CivicColors.Ink3,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 2.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        if (software == null) {
+            Text(
+                text = "Not read yet. The app asks for it each time it checks for codes.",
+                color = CivicColors.Ink2,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+            return@PanelCard
+        }
+        SelectionContainer {
+            Column {
+                listOf(
+                    "Software ID" to software.calibrationId,
+                    "Checksum" to (software.checksum ?: "Not given"),
+                ).forEach { (label, value) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(text = label, color = CivicColors.Ink2, fontSize = 14.sp)
+                        Text(
+                            text = value,
+                            color = CivicColors.Ink,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = EcuSoftware.describe(software.calibrationId),
+            color = CivicColors.Ink2,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
     }
 }
 

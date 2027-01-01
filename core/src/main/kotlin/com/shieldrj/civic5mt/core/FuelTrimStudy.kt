@@ -86,8 +86,21 @@ data class FuelTrimHistory(val drives: List<TrimDrive> = emptyList()) {
 
     val recentDriveCount: Int get() = recent.size
 
-    fun recentTally(condition: EngineCondition): TrimTally =
-        recent.mapNotNull { it.tallies[condition] }.fold(TrimTally(), TrimTally::plus)
+    /**
+     * The last [FuelTrimRules.RECENT_DRIVES] drives, reaching further back only while those hold
+     * too few readings to average.
+     *
+     * With a fixed window, a week of errands after a few freeway drives pushed the climb readings
+     * out and a figure already on screen went back to "not enough yet".
+     */
+    fun recentTally(condition: EngineCondition): TrimTally {
+        var total = TrimTally()
+        drives.asReversed().forEachIndexed { age, drive ->
+            if (age >= FuelTrimRules.RECENT_DRIVES && total.count >= FuelTrimRules.MIN_READINGS) return total
+            drive.tallies[condition]?.let { total += it }
+        }
+        return total
+    }
 
     /** Warnings raised in the recent drives, oldest first. */
     val recentAlerts: List<TrimAlert> get() = recent.mapNotNull { it.alert }

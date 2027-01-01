@@ -51,6 +51,8 @@ data class DtcScanReport(
     val confirmedCodes: List<ScannedDtc> = emptyList(),
     val permanentCodes: List<ScannedDtc> = emptyList(),
     val monitors: ReadinessMonitorStatus = UNKNOWN_MONITORS,
+    /** Null until the engine computer has named its program. */
+    val software: EcuSoftwareId? = null,
 ) {
     val totalDtcCount: Int
         get() = pendingCodes.size + confirmedCodes.size + permanentCodes.size
@@ -283,7 +285,19 @@ class DtcScanner(
             confirmedCodes = withFrame,
             permanentCodes = permanent,
             monitors = monitors,
+            software = readSoftwareId(),
         )
+    }
+
+    /** Mode 09: asks what the computer is running. Reads only; nothing in the car changes. */
+    private suspend fun readSoftwareId(): EcuSoftwareId? {
+        val id = EcuSoftware.parseCalibrationId(
+            client.sendCommand(EcuSoftware.CALIBRATION_ID_COMMAND, EcuSoftware.TIMEOUT_MS),
+        ) ?: return null
+        val checksum = EcuSoftware.parseChecksum(
+            client.sendCommand(EcuSoftware.CHECKSUM_COMMAND, EcuSoftware.TIMEOUT_MS),
+        )
+        return EcuSoftwareId(id, checksum)
     }
 
     /**

@@ -13,6 +13,7 @@ import com.shieldrj.civic5mt.core.ClutchWearBreakdown
 import com.shieldrj.civic5mt.core.DegradationBreakdown
 import com.shieldrj.civic5mt.core.DtcCodec
 import com.shieldrj.civic5mt.core.DtcReportStore
+import com.shieldrj.civic5mt.core.EcuSoftwareId
 import com.shieldrj.civic5mt.core.DtcScanReport
 import com.shieldrj.civic5mt.core.DtcStatusType
 import com.shieldrj.civic5mt.core.EngineCondition
@@ -888,6 +889,14 @@ internal fun dtcReportToJson(report: DtcScanReport): JSONObject {
         .put("confirmedCodes", encodeCodes(report.confirmedCodes))
         .put("permanentCodes", encodeCodes(report.permanentCodes))
         .put("monitors", monitorsJson)
+        .apply {
+            report.software?.let {
+                put(
+                    "software",
+                    JSONObject().put("id", it.calibrationId).put("checksum", it.checksum ?: JSONObject.NULL),
+                )
+            }
+        }
 }
 
 internal fun parseDtcReport(json: JSONObject): DtcScanReport {
@@ -950,6 +959,9 @@ internal fun parseDtcReport(json: JSONObject): DtcScanReport {
         confirmedCodes = decodeCodes(json.optJSONArray("confirmedCodes"), DtcStatusType.CONFIRMED),
         permanentCodes = decodeCodes(json.optJSONArray("permanentCodes"), DtcStatusType.PERMANENT),
         monitors = monitors,
+        software = json.optJSONObject("software")?.let {
+            EcuSoftwareId(it.getString("id"), if (it.isNull("checksum")) null else it.getString("checksum"))
+        },
     )
 }
 
