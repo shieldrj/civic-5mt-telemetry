@@ -25,6 +25,7 @@ import com.shieldrj.civic5mt.core.DtcScanner
 import com.shieldrj.civic5mt.core.Elm327Client
 import com.shieldrj.civic5mt.core.FuelCalibrationEngine
 import com.shieldrj.civic5mt.core.FuelTrimStudy
+import com.shieldrj.civic5mt.core.keepingSoftwareFrom
 import com.shieldrj.civic5mt.core.HealthLevel
 import com.shieldrj.civic5mt.core.ReceiptOutcome
 import com.shieldrj.civic5mt.core.ObdTransportError
@@ -1020,6 +1021,7 @@ class TelemetryService : Service() {
      */
     private suspend fun performAndSaveScan(elm: Elm327Client) {
         val report = DtcScanner(elm).performFullScan()
+            .keepingSoftwareFrom(TelemetryState.dtcReport.value)
         PrefsDtcReportStore(applicationContext).save(report)
         manager.setDtcReport(report)
         TelemetryState.setDtcReport(report)

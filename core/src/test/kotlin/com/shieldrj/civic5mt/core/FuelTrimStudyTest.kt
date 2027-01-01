@@ -85,6 +85,32 @@ class FuelTrimStudyTest {
         assertTrue("3 of the last 3 drives, 3 of them while climbing" in finding.detail)
     }
 
+    private fun drive(n: Int, idle: Int, climb: Int, percent: Double = 8.0) = TrimDrive(
+        startedAtMillis = n.toLong(),
+        tallies = mapOf(
+            EngineCondition.IDLE to TrimTally(idle, idle * percent),
+            EngineCondition.CLIMB to TrimTally(climb, climb * percent),
+        ),
+    )
+
+    @Test
+    @DisplayName("a run of errands does not take the climb figure away again")
+    fun errandsKeepTheClimbFigure() {
+        var h = FuelTrimHistory(listOf(drive(0, 20, 40), drive(1, 20, 40)))
+        repeat(20) { n ->
+            h = FuelTrimHistory(h.drives + drive(n + 2, 20, 1))
+            assertTrue(h.recentTally(EngineCondition.CLIMB).count >= FuelTrimRules.MIN_READINGS, "errand $n")
+        }
+        assertEquals(200, h.recentTally(EngineCondition.IDLE).count, "still the last ten where those are enough")
+    }
+
+    @Test
+    @DisplayName("once recent drives hold enough climbs, older ones stop counting")
+    fun repairShowsUp() {
+        val h = FuelTrimHistory(List(10) { drive(it, 20, 40, 15.0) } + List(10) { drive(10 + it, 20, 4, 2.0) })
+        assertEquals(TrimTally(40, 80.0), h.recentTally(EngineCondition.CLIMB))
+    }
+
     private fun FuelTrimStudy.read(at: Long, coolantF: Int = 186, status: Int? = 0x02) = observe(
         rpm = 2600.0, speedKmh = 105.0, mafGramsPerSec = 30.0, coolantF = coolantF,
         stft = 4.0, ltft = 8.0, fuelSystemStatus = status, trimSampledAtMillis = at,

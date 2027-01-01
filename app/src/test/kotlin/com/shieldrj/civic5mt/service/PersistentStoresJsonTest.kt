@@ -9,6 +9,8 @@ import com.shieldrj.civic5mt.core.DegradationBreakdown
 import com.shieldrj.civic5mt.core.EngineCondition
 import com.shieldrj.civic5mt.core.FillRecord
 import com.shieldrj.civic5mt.core.FuelCalibrationState
+import com.shieldrj.civic5mt.core.DtcScanReport
+import com.shieldrj.civic5mt.core.EcuSoftwareId
 import com.shieldrj.civic5mt.core.FuelTrimHistory
 import com.shieldrj.civic5mt.core.LifetimeStats
 import com.shieldrj.civic5mt.core.OilConditionGrade
@@ -494,6 +496,17 @@ class PersistentStoresJsonTest {
 
             assertTrue(restored.fills.isEmpty())
             assertFalse(restored.calibrated)
+        }
+    }
+
+    @Test
+    @DisplayName("the software ID survives a round-trip, and a scan saved before it existed still loads")
+    fun softwareIdRoundTrip() {
+        fun roundTrip(r: DtcScanReport) = parseDtcReport(JSONObject(dtcReportToJson(r).toString()))
+        val bare = DtcScanReport(timestamp = 1_800_000_000_000L, milOn = false)
+        assertEquals(bare, roundTrip(bare))
+        for (id in listOf(EcuSoftwareId("37805-R1A-A090", "0A1B2C3D"), EcuSoftwareId("37805-R1A-A090"))) {
+            assertEquals(bare.copy(software = id), roundTrip(bare.copy(software = id)))
         }
     }
 

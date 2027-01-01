@@ -6,6 +6,7 @@ import com.shieldrj.civic5mt.core.DtcScanReport
 import com.shieldrj.civic5mt.core.EngineCondition
 import com.shieldrj.civic5mt.core.FuelCalibrationState
 import com.shieldrj.civic5mt.core.FuelTrimHistory
+import com.shieldrj.civic5mt.core.FuelTrimRules
 import com.shieldrj.civic5mt.core.LifetimeStats
 import com.shieldrj.civic5mt.core.OilLifeProfile
 import com.shieldrj.civic5mt.core.diagnoseMixture
@@ -125,13 +126,17 @@ object CarReport {
                 }
                 appendLine("- $label: ${text.ifEmpty { "none" }}")
             }
+            scan.software?.let {
+                appendLine("- Engine computer software: ${it.calibrationId}, checksum (CVN) ${it.checksum ?: "not given"}")
+            }
         }
 
         appendLine()
         appendLine("## Fuel mixture")
         val factor = h.calibration?.takeIf { it.fuelCalibrated }?.fuelCorrectionFactor
         val trims = h.trims ?: FuelTrimHistory()
-        appendLine("Average total fuel trim (short + long) over the last ${trims.recentDriveCount} drives. Positive")
+        appendLine("Average total fuel trim (short + long) over the last ${trims.recentDriveCount} drives, or further")
+        appendLine("back for a condition with under ${FuelTrimRules.MIN_READINGS} readings in them. Positive")
         appendLine("means fuel is being added. Honda's P0171 test calls short-term trim of +25% too high.")
         EngineCondition.entries.forEach { c ->
             val t = trims.recentTally(c)
