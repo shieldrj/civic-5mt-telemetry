@@ -124,6 +124,13 @@ object TelemetryState {
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
 
+    private val _tireFinder = MutableStateFlow<TireFinderState>(TireFinderState.Idle)
+    val tireFinder: StateFlow<TireFinderState> = _tireFinder.asStateFlow()
+
+    internal fun setTireFinder(state: TireFinderState) {
+        _tireFinder.value = state
+    }
+
     internal fun setDtcReport(report: DtcScanReport?) {
         _dtcReport.value = report
     }

@@ -37,10 +37,12 @@ import com.shieldrj.civic5mt.core.HealthLevel
 import com.shieldrj.civic5mt.core.MixtureVerdict
 import com.shieldrj.civic5mt.core.MonitorState
 import com.shieldrj.civic5mt.core.ScannedDtc
+import com.shieldrj.civic5mt.core.TirePressures
 import com.shieldrj.civic5mt.core.diagnoseMixture
 import com.shieldrj.civic5mt.core.dtcHealthStatus
 import com.shieldrj.civic5mt.service.TelemetryService
 import com.shieldrj.civic5mt.service.TelemetryState
+import com.shieldrj.civic5mt.service.TireFinderState
 
 /**
  * Engine health verdict, fault codes, and emissions readiness.
@@ -59,6 +61,7 @@ fun CodesSection(modifier: Modifier = Modifier) {
     val metrics by TelemetryState.metrics.collectAsStateWithLifecycle()
     val fuelTrims by TelemetryState.fuelTrims.collectAsStateWithLifecycle()
     val calibration by TelemetryState.calibration.collectAsStateWithLifecycle()
+    val tireFinder by TelemetryState.tireFinder.collectAsStateWithLifecycle()
     var confirmingClear by remember { mutableStateOf(false) }
 
     val connected = connection == ConnectionStatus.CONNECTED
@@ -161,6 +164,9 @@ fun CodesSection(modifier: Modifier = Modifier) {
             history = fuelTrims,
             pumpFuelFactor = calibration.fuelCorrectionFactor.takeIf { calibration.fuelCalibrated },
         )
+
+        Spacer(Modifier.height(16.dp))
+        TireCard(tireFinder, connected) { TelemetryService.findTireSensors(context) }
 
         report?.let { r ->
             if (r.totalDtcCount > 0) {
@@ -345,6 +351,82 @@ private fun FuelMixtureCard(history: FuelTrimHistory, pumpFuelFactor: Double?) {
             )
         }
     }
+}
+
+/** The search for the four tire pressures, and the pressures themselves once it finds them. */
+@Composable
+private fun TireCard(state: TireFinderState, connected: Boolean, onFind: () -> Unit) {
+    PanelCard {
+        Text(
+            text = "TIRE PRESSURE",
+            color = CivicColors.Ink3,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 2.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+
+        val found = (state as? TireFinderState.Done)?.result?.pressures
+        if (found != null) TireRows(found)
+
+        Text(
+            text = when (state) {
+                TireFinderState.Idle ->
+                    "Each wheel has a pressure sensor, but the app does not know how to ask for it " +
+                        "yet. Right after a drive, park, leave the engine running, and start the " +
+                        "search. It takes a few minutes and changes nothing in the car."
+                is TireFinderState.Searching ->
+                    "Searching, ${(state.progress * 100).toInt()}% done. Stay parked with the engine running."
+                is TireFinderState.Failed -> state.message
+                is TireFinderState.Done -> when {
+                    found != null ->
+                        "Found them. These are not confirmed yet, so check one with a tire gauge. " +
+                            "The numbers are the car's own and do not say which wheel is which."
+                    state.result.stoppedEarly ->
+                        "The search stopped because the car moved or the connection dropped. " +
+                            "Park and try again."
+                    state.result.modules.isEmpty() ->
+                        "No other computer in the car answered. The result is saved on this phone."
+                    else ->
+                        "${state.result.modules.size} computers answered, but none gave pressures " +
+                            "the app can read yet. The replies are saved on this phone to work out."
+                }
+            },
+            color = CivicColors.Ink2,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+
+        if (state !is TireFinderState.Searching) {
+            Spacer(Modifier.height(8.dp))
+            if (connected) {
+                ActionText(if (state is TireFinderState.Idle) "Find my tire sensors" else "Search again", CivicColors.Ink) {
+                    onFind()
+                }
+            } else {
+                Text("Connect to the car to search.", color = CivicColors.Ink3, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TireRows(pressures: TirePressures) {
+    pressures.psi.forEachIndexed { i, psi ->
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(text = "Tire ${i + 1}", color = CivicColors.Ink2, fontSize = 14.sp)
+            Text(
+                text = psi?.let { String.format(java.util.Locale.US, "%.0f psi", it) } ?: "No reading yet",
+                color = if (psi != null) CivicColors.Ink else CivicColors.Ink3,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+    Spacer(Modifier.height(8.dp))
 }
 
 /** Which program the engine computer runs. Shown parked, from the last scan that got an answer. */
