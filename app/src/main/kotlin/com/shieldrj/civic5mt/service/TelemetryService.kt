@@ -33,11 +33,14 @@ import com.shieldrj.civic5mt.core.ReconnectPolicy
 import com.shieldrj.civic5mt.core.OilLifeEngine
 import com.shieldrj.civic5mt.core.TankTracker
 import com.shieldrj.civic5mt.core.TelemetryManager
+import com.shieldrj.civic5mt.core.TireSensorFinder
 import com.shieldrj.civic5mt.transport.BluetoothClassicTransport
 import com.shieldrj.civic5mt.ui.overlay.HudContent
 import com.shieldrj.civic5mt.ui.overlay.OverlayHost
 import com.shieldrj.civic5mt.ui.MainActivity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -681,6 +684,8 @@ class TelemetryService : Service() {
 
             ACTION_SCAN_DTC -> scanForCodes()
 
+            ACTION_FIND_TIRES -> findTireSensors()
+
             ACTION_RECORD_FILL -> {
                 recordFill(
                     pumpGallons = intent.getDoubleExtra(EXTRA_PUMP_GALLONS, 0.0),
@@ -1049,6 +1054,45 @@ class TelemetryService : Service() {
     }
 
     /**
+     * The one-off search for the computer that knows the tire pressures.
+     *
+     * Parked only, and it checks between every few questions: it slows the gauges, and it is
+     * the one thing here that speaks to computers other than the engine's.
+     */
+    private fun findTireSensors() {
+        val elm = client
+        if (elm == null) {
+            TelemetryState.setTireFinder(TireFinderState.Failed("Connect to the car first."))
+            return
+        }
+        if (TelemetryState.tireFinder.value is TireFinderState.Searching) return
+        if (!elm.usesLongAddresses) {
+            TelemetryState.setTireFinder(
+                TireFinderState.Failed("The adapter is not on the network this search needs. Reconnect and try again.")
+            )
+            return
+        }
+        TelemetryState.setTireFinder(TireFinderState.Searching(0f))
+        scope.launch {
+            try {
+                val result = TireSensorFinder(elm) {
+                    client === elm && elm.isPolling && elm.data.value.speedKmh < 1.0
+                }.find { TelemetryState.setTireFinder(TireFinderState.Searching(it)) }
+                withContext(Dispatchers.IO) {
+                    File(filesDir, TIRE_FINDER_FILE).writeText(result.toLogText(System.currentTimeMillis()))
+                }
+                TelemetryState.setTireFinder(TireFinderState.Done(result))
+            } catch (e: CancellationException) {
+                TelemetryState.setTireFinder(TireFinderState.Idle)
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Tire sensor search failed", e)
+                TelemetryState.setTireFinder(TireFinderState.Failed("The search stopped: " + e.message))
+            }
+        }
+    }
+
+    /**
      * Mode 04.
      *
      * Also wipes the readiness monitors, so the car fails an emissions test until it has
@@ -1382,6 +1426,10 @@ class TelemetryService : Service() {
 
         const val ACTION_CONNECT = "com.shieldrj.civic5mt.CONNECT"
         const val ACTION_SIMULATE = "com.shieldrj.civic5mt.SIMULATE"
+        const val ACTION_FIND_TIRES = "com.shieldrj.civic5mt.FIND_TIRES"
+
+        /** The last search for the tire computer, read off the phone to work out its replies. */
+        const val TIRE_FINDER_FILE = "tire-finder.txt"
         const val ACTION_SCAN_DTC = "com.shieldrj.civic5mt.SCAN_DTC"
         const val ACTION_CLEAR_DTC = "com.shieldrj.civic5mt.CLEAR_DTC"
         const val ACTION_RESET_OIL = "com.shieldrj.civic5mt.RESET_OIL"
@@ -1456,6 +1504,12 @@ class TelemetryService : Service() {
         fun scanForCodes(context: Context) {
             context.startService(
                 Intent(context, TelemetryService::class.java).apply { action = ACTION_SCAN_DTC }
+            )
+        }
+
+        fun findTireSensors(context: Context) {
+            context.startService(
+                Intent(context, TelemetryService::class.java).apply { action = ACTION_FIND_TIRES }
             )
         }
 

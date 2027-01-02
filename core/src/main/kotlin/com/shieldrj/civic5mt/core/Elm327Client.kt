@@ -1,12 +1,14 @@
 package com.shieldrj.civic5mt.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -47,6 +49,9 @@ object ObdTimeouts {
      */
     const val SILENT_ADAPTER_MS = 30_000L
 }
+
+/** The address every ordinary request goes to: "whoever handles the engine". */
+private const val ENGINE_HEADER = "DB33F1"
 
 /** One command and whatever came back, for the on-screen adapter log. */
 data class ProtocolLogEntry(
@@ -187,7 +192,42 @@ class Elm327Client(
     suspend fun sendCommand(cmd: String, timeoutMs: Long = ObdTimeouts.PID_MS): String =
         commandLock.withLock { execute(cmd, timeoutMs) }
 
-    private suspend fun execute(cmd: String, timeoutMs: Long): String {
+    /**
+     * Puts questions to other computers in the car, then points the adapter back at the engine.
+     *
+     * The lock is held throughout: the address is a setting on the adapter, so a gauge request
+     * slipping in between would go to the wrong computer. Callers should keep batches short. If
+     * the address could not be put back, every gauge goes unanswered, and the silence check ends
+     * the connection and resets the adapter on the next one.
+     *
+     * Empty when the car is not on 29-bit addressing, because these addresses mean nothing there.
+     */
+    suspend fun askModules(requests: List<ModuleRequest>): List<ModuleReply> {
+        if (!usesLongAddresses || requests.isEmpty()) return emptyList()
+        return commandLock.withLock {
+            try {
+                var address = -1
+                requests.map { request ->
+                    if (request.address != address) {
+                        val set = execute("AT SH DA%02XF1".format(request.address), ObdTimeouts.AT_INIT_MS, record = false)
+                        if ("OK" !in set.uppercase()) throw ObdTransportError("The adapter refused to change address.")
+                        address = request.address
+                    }
+                    ModuleReply(request, execute(request.command, ObdTimeouts.PID_MS, record = false))
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    runCatching { execute("AT SH $ENGINE_HEADER", ObdTimeouts.AT_INIT_MS, record = false) }
+                }
+            }
+        }
+    }
+
+    /** Whether the car answered on the protocol [askModules] needs. */
+    var usesLongAddresses: Boolean = false
+        private set
+
+    private suspend fun execute(cmd: String, timeoutMs: Long, record: Boolean = true): String {
         // A previous command timed out, so its reply may still be in flight. Let it land and
         // throw it away before putting a new command on the wire.
         if (needsDrain) drainLine()
@@ -224,7 +264,7 @@ class Elm327Client(
         // handshake within seconds. Each PID is recorded once, the first time it is asked:
         // a complete picture of what this car answers, in about sixteen lines, that does not
         // grow. Timeouts are always recorded, whenever they happen.
-        if (verboseLog || !loggedOnce.contains(cmd)) {
+        if (record && (verboseLog || !loggedOnce.contains(cmd))) {
             loggedOnce.add(cmd)
             log(cmd, response)
         }
@@ -318,9 +358,11 @@ class Elm327Client(
         // (11-bit) you would expect of a 2013 Civic - measured, via AT DPN reporting A7 after
         // an auto-detect. Protocol 6 returns NO DATA here, so 7 is tried first and 6 second.
         onStatus?.invoke("Waking the CAN bus...")
+        usesLongAddresses = false
         for (proto in listOf("7", "6")) {
             sendCommand("AT SP $proto", ObdTimeouts.AT_INIT_MS)
             if (probeBus()) {
+                usesLongAddresses = proto == "7"
                 loadSupportedPids()
                 return
             }

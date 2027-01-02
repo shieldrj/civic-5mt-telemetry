@@ -25,9 +25,6 @@ object EcuSoftware {
 
     private const val CALIBRATION_ID_BYTES = 16
     private const val CHECKSUM_BYTES = 4
-    private val HEX = Regex("[0-9A-F]+")
-    private val LENGTH_LINE = Regex("[0-9A-F]{3}")
-    private val FRAME_LINE = Regex("([0-9A-F]):([0-9A-F]*)")
 
     fun parseCalibrationId(resp: String): String? {
         val id = payload(resp, CALIBRATION_ID_COMMAND)?.take(CALIBRATION_ID_BYTES) ?: return null
@@ -53,31 +50,10 @@ object EcuSoftware {
                 "before assuming anything about it."
     }
 
-    /**
-     * The data bytes of a Mode 09 reply, after the mode, the item and the count.
-     *
-     * A reply over seven bytes arrives as a length line and numbered frames. Anything missing or
-     * out of order gives null: half an identifier must not be shown as a whole one.
-     */
-    private fun payload(resp: String, command: String): List<Int>? {
-        val lines = resp.uppercase().split('\r', '\n', '>')
-            .map { line -> line.filterNot { it.isWhitespace() } }
-            .filter { it.isNotEmpty() }
-        val prefix = "49" + command.substring(2)
-
-        val frames = lines.mapNotNull { FRAME_LINE.matchEntire(it)?.destructured }
-        val hex = if (frames.isEmpty()) {
-            lines.firstOrNull { it.startsWith(prefix) && HEX.matches(it) } ?: return null
-        } else {
-            val length = lines.singleOrNull { LENGTH_LINE.matches(it) }?.toInt(16) ?: return null
-            val inOrder = frames.withIndex().all { (i, f) -> f.component1().toInt(16) == i % 16 }
-            val joined = frames.joinToString("") { it.component2() }
-            if (!inOrder || joined.length < length * 2) return null
-            joined.take(length * 2)
-        }
-        if (!hex.startsWith(prefix) || hex.length % 2 != 0) return null
-        return hex.chunked(2).drop(3).map { it.toInt(16) }.ifEmpty { null }
-    }
+    /** The data bytes of a Mode 09 reply, after the mode, the item and the count. */
+    private fun payload(resp: String, command: String): List<Int>? =
+        ModuleReplies.hex(resp, "49" + command.substring(2))
+            ?.chunked(2)?.drop(3)?.map { it.toInt(16) }?.ifEmpty { null }
 }
 
 /** This scan, keeping the software ID already known when the car did not answer that part. */
